@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Combine generation and ranking into a single pipeline.
-
+"""
 Usage:
-  python scripts/prioritize.py -i accessions.csv -o prioritized_ranked_grouped.csv
+  python scripts/prioritize.py -i accessions.csv -o prioritized_accessions.csv
 
 This script:
 - detects the header row in `accessions.csv`
@@ -23,7 +22,7 @@ from typing import Dict, List, Tuple
 
 import pandas as pd
 
-
+"""Looks for a header row in the raw ASpace accessions report"""
 def find_header_row(path: str, look_for: List[str], max_rows: int = 200) -> int:
     with open(path, newline='', encoding='utf-8-sig') as f:
         reader = csv.reader(f)
@@ -37,7 +36,7 @@ def find_header_row(path: str, look_for: List[str], max_rows: int = 200) -> int:
                     return i
     return 0
 
-
+"""Loads user-defined time bands from config csv"""
 def load_time_bands(path: str) -> List[Tuple[float, float, int]]:
     if not os.path.exists(path):
         return [(0, 2.999, 1), (3, 5.999, 2), (6, 8.999, 3), (9, 999, 4)]
@@ -53,7 +52,7 @@ def load_time_bands(path: str) -> List[Tuple[float, float, int]]:
             continue
     return bands
 
-
+"""Loads user-defined priority mapping from config csv"""
 def load_priority_mapping(path: str) -> Dict[str, int]:
     if not os.path.exists(path):
         return {"": 1, "low": 2, "medium": 3, "high": 4}
@@ -68,7 +67,7 @@ def load_priority_mapping(path: str) -> Dict[str, int]:
         mapping[key] = val
     return mapping
 
-
+"""Loads user-defined scoring weights from config csv"""
 def load_weights(path: str) -> Dict[str, float]:
     defaults = {"time_in_backlog": 0.5, "assigned_priority": 0.2, "subject_categories": 0.3}
     if not os.path.exists(path):
@@ -89,7 +88,7 @@ def load_weights(path: str) -> Dict[str, float]:
     except Exception:
         return defaults
 
-
+"""Calculates years since accession date"""
 def years_since(date_val) -> float | None:
     if pd.isna(date_val) or date_val is None or str(date_val).strip() == "":
         return None
@@ -102,7 +101,7 @@ def years_since(date_val) -> float | None:
     except Exception:
         return None
 
-
+"""Calculates time score based on years since accession and defined bands"""
 def time_score_from_bands(accession_date, bands: List[Tuple[float, float, int]]) -> int:
     yrs = years_since(accession_date)
     if yrs is None:
@@ -211,11 +210,49 @@ def clean_and_load(input_path: str) -> pd.DataFrame:
     return df
 
 
-def run_pipeline(input_path: str, output_path: str, columns: List[str]) -> int:
+def resolve_output_path(output_path: str) -> str:
+    out_path = os.path.abspath(output_path)
+    parent = os.path.dirname(out_path)
+    if parent and not os.path.exists(parent):
+        os.makedirs(parent, exist_ok=True)
+    return out_path
+
+
+def write_output_csv(df: pd.DataFrame, output_path: str) -> str:
+    path = resolve_output_path(output_path)
+    try:
+        df.to_csv(path, index=False, encoding='utf-8')
+        return path
+    except PermissionError:
+        stem = os.path.splitext(os.path.basename(path))[0]
+        ts = pd.Timestamp.now().strftime('%Y%m%d_%H%M%S')
+        alt = os.path.join(os.path.dirname(path), f'{stem}_{ts}.csv')
+        try:
+            df.to_csv(alt, index=False, encoding='utf-8')
+            print(f"Warning: output file '{path}' is not writable; wrote to '{alt}' instead.", file=sys.stderr)
+            return alt
+        except PermissionError:
+            raise
+
+
+def run_pipeline(input_path: str, output_path: str, columns: List[str], config_dir: str | None = None) -> int:
     base = os.path.dirname(__file__)
-    weights = load_weights(os.path.join(base, 'scoring_weights.csv'))
-    pri_map = load_priority_mapping(os.path.join(base, 'priority_mapping.csv'))
-    time_bands = load_time_bands(os.path.join(base, 'time_bands.csv'))
+
+    def config_path(filename: str) -> str:
+        # If a config_dir was provided, prefer it. Then prefer scripts/config, then scripts/
+        candidates = []
+        if config_dir:
+            candidates.append(os.path.join(config_dir, filename))
+        candidates.extend([os.path.join(base, 'config', filename), os.path.join(base, filename)])
+        for p in candidates:
+            if os.path.exists(p):
+                return p
+        # return the first candidate (non-existent) so loaders fall back to defaults
+        return candidates[0]
+
+    weights = load_weights(config_path('scoring_weights.csv'))
+    pri_map = load_priority_mapping(config_path('priority_mapping.csv'))
+    time_bands = load_time_bands(config_path('time_bands.csv'))
 
     df = clean_and_load(input_path)
 
@@ -289,16 +326,17 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str]) -> int:
     out_df.insert(0, 'priority_score', agg['priority_score'].values)
     out_df.insert(0, 'priority_rank', agg['priority_rank'].values)
 
-    out_df.to_csv(output_path, index=False, encoding='utf-8')
-    print(f'Wrote {len(out_df)} grouped records to {output_path}')
+    final_output = write_output_csv(out_df, output_path)
+    print(f'Wrote {len(out_df)} grouped records to {final_output}')
     return 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description='Combined generate+rank prioritization')
     parser.add_argument('--input', '-i', default='accessions.csv')
-    parser.add_argument('--output', '-o', default='prioritized_ranked_grouped.csv')
+    parser.add_argument('--output', '-o', default='prioritized_accessions.csv')
     parser.add_argument('--columns', '-c', nargs='+')
+    parser.add_argument('--config-dir', dest='config_dir', help='Optional directory containing config CSVs (scoring_weights.csv, priority_mapping.csv, time_bands.csv)')
     args = parser.parse_args()
     default_columns = [
         'identifier',
@@ -313,7 +351,29 @@ def main() -> int:
         'subject_source',
     ]
     cols = args.columns if args.columns else default_columns
-    return run_pipeline(args.input, args.output, cols)
+
+    input_path = args.input
+    if not os.path.exists(input_path):
+        # try common alternative locations
+        candidates = [
+            'accessions.csv',
+            os.path.join('data', 'accessions.csv'),
+            os.path.join('input', 'accessions.csv'),
+            os.path.join('data', 'input', 'accessions.csv'),
+        ]
+        found = None
+        for c in candidates:
+            if os.path.exists(c):
+                found = c
+                break
+        if found:
+            print(f"Input file '{input_path}' not found — using '{found}'", file=sys.stderr)
+            input_path = found
+        else:
+            print(f"Error: input file '{input_path}' not found and no fallback located.", file=sys.stderr)
+            return 2
+
+    return run_pipeline(input_path, args.output, cols, config_dir=args.config_dir)
 
 
 if __name__ == '__main__':
