@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
 """
 Usage:
-  python scripts/prioritize.py -i accessions.csv -o prioritized_accessions.csv
+  python prioritize.py -i data/accessions.csv -o prioritized_accessions.csv
+  python prioritize.py --config-dir config -i data/accessions.csv -o prioritized_accessions.csv
 
 This script:
-- detects the header row in `accessions.csv`
-- cleans uneven rows and embedded-newline fields into a temp CSV
-- filters rows by `linked_agent_role == 'Source'` (if present)
-- aggregates by `identifier`, scores using the same CSV configs in `scripts/`, and writes a ranked CSV
+- detects the real header row in the ASpace accessions export
+- cleans uneven rows and embedded-newline fields into a temporary CSV
+- filters rows by `linked_agent_role == 'Source'` when that column is present
+- aggregates by `identifier` and scores grouped records using the editable CSV configs in `config/`
+- writes a ranked CSV sorted by the computed priority score
+
+The config directory is resolved in this order:
+1. `--config-dir` if supplied
+2. a sibling `config/` directory next to the script
+3. the script's own directory as a final fallback
 """
 from __future__ import annotations
 
@@ -18,7 +25,7 @@ import os
 import re
 import sys
 import tempfile
-from typing import Dict, List, Tuple
+from typing import Any, Dict, List, Tuple
 
 import pandas as pd
 
@@ -60,8 +67,9 @@ def load_priority_mapping(path: str) -> Dict[str, int]:
     mapping: Dict[str, int] = {}
     for _, r in df.iterrows():
         key = "" if pd.isna(r.get("key")) else str(r.get("key")).strip().lower()
+        score_value = r.get("score")
         try:
-            val = int(r.get("score"))
+            val = int(str(score_value).strip()) if score_value is not None and str(score_value).strip() != "" else 1
         except Exception:
             val = 1
         mapping[key] = val
@@ -124,10 +132,13 @@ def priority_score_from_text(text: str, mapping: Dict[str, int]) -> int:
     return mapping.get("", 1)
 
 
-def subject_count_for_group(series_term: pd.Series, series_source: pd.Series) -> int:
-    src = series_source.fillna("").astype(str).str.lower()
+def subject_count_for_group(series_term: Any, series_source: Any) -> int:
+    term_series = series_term if isinstance(series_term, pd.Series) else pd.Series([series_term])
+    source_series = series_source if isinstance(series_source, pd.Series) else pd.Series([series_source])
+
+    src = source_series.fillna("").astype(str).str.lower()
     mask = src.str.contains("subject category")
-    terms = series_term.fillna("").astype(str)
+    terms = term_series.fillna("").astype(str)
     count = (terms[mask].str.strip() != "").sum()
     try:
         return int(count)
@@ -239,7 +250,7 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
     base = os.path.dirname(__file__)
 
     def config_path(filename: str) -> str:
-        # If a config_dir was provided, prefer it. Then prefer scripts/config, then scripts/
+        # Prefer an explicit config dir, then a sibling config/ folder, then the script directory.
         candidates = []
         if config_dir:
             candidates.append(os.path.join(config_dir, filename))
@@ -247,7 +258,7 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
         for p in candidates:
             if os.path.exists(p):
                 return p
-        # return the first candidate (non-existent) so loaders fall back to defaults
+        # Return the first candidate so the loaders can fall back to built-in defaults.
         return candidates[0]
 
     weights = load_weights(config_path('scoring_weights.csv'))
@@ -323,8 +334,8 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
         else:
             out_df[c] = ''
 
-    out_df.insert(0, 'priority_score', agg['priority_score'].values)
-    out_df.insert(0, 'priority_rank', agg['priority_rank'].values)
+    out_df.insert(0, 'priority_score', agg['priority_score'].tolist())
+    out_df.insert(0, 'priority_rank', agg['priority_rank'].tolist())
 
     final_output = write_output_csv(out_df, output_path)
     print(f'Wrote {len(out_df)} grouped records to {final_output}')
@@ -354,7 +365,7 @@ def main() -> int:
 
     input_path = args.input
     if not os.path.exists(input_path):
-        # try common alternative locations
+        # Try the most common project layouts so the script can be run from the repo root or a subfolder.
         candidates = [
             'accessions.csv',
             os.path.join('data', 'accessions.csv'),
