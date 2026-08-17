@@ -109,35 +109,25 @@ def generate(input_path: str, output_path: str, columns: List[str]) -> int:
     else:
         print("Warning: 'linked_agent_role' column not found; no agent-role filtering applied", file=sys.stderr)
 
-    missing = [c for c in columns if c not in df.columns]
-    if missing:
-        print('Warning: these requested columns are missing from input: {}'.format(', '.join(missing)), file=sys.stderr)
+    #!/usr/bin/env python3
+    """Compatibility wrapper: delegate to the combined `prioritize.py` pipeline.
 
-    out_df = pd.DataFrame()
-    for c in columns:
-        out_df[c] = df[c] if c in df.columns else ""
-
-    out_df.to_csv(output_path, index=False, encoding='utf-8')
-    print(f'Wrote {len(out_df)} records to {output_path}')
-
-    try:
-        os.remove(tmp_path)
-    except Exception:
-        pass
-
-    return 0
+    This wrapper preserves the original CLI (`--input`, `--output`, `--columns`) but
+    delegates execution to `scripts/prioritize.py` so the single combined script is
+    the canonical implementation.
+    """
+    import os
+    import runpy
+    import sys
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description='Generate prioritization CSV from accessions.csv (pandas)')
+    def main() -> int:
+        here = os.path.dirname(__file__)
+        prioritize_path = os.path.join(here, 'prioritize.py')
+        # Run the combined script in __main__ so it behaves like a script
+        runpy.run_path(prioritize_path, run_name='__main__')
+
+
+    if __name__ == '__main__':
+        raise SystemExit(main())
     parser.add_argument('--input', '-i', default='accessions.csv', help='Path to accessions CSV')
-    parser.add_argument('--output', '-o', default='prioritization.csv', help='Output CSV path')
-    parser.add_argument('--columns', '-c', nargs='+', help='Columns to include (space separated)')
-
-    args = parser.parse_args()
-    cols = args.columns if args.columns else DEFAULT_COLUMNS
-    return generate(args.input, args.output, cols)
-
-
-if __name__ == '__main__':
-    raise SystemExit(main())
