@@ -1,5 +1,0 @@
-Currently not running properly when run from folder.
-
-List extents in output
-
-Eliminate extraneous columns from output

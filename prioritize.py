@@ -153,6 +153,23 @@ def first_nonempty(series: pd.Series) -> str:
     return ""
 
 
+def join_unique_values(series: pd.Series) -> str:
+    values: List[str] = []
+    seen = set()
+    for v in series:
+        if v is None:
+            continue
+        text = str(v).strip()
+        if text == "":
+            continue
+        for part in re.split(r"[;\n]+", text):
+            cleaned = part.strip()
+            if cleaned and cleaned.lower() not in seen:
+                seen.add(cleaned.lower())
+                values.append(cleaned)
+    return '; '.join(values)
+
+
 def sum_numeric(series: pd.Series) -> float:
     total = 0.0
     for v in series:
@@ -287,6 +304,7 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
             lambda s: ', '.join(dict.fromkeys([str(x).strip() for x in s if str(x).strip() != '']))
         ),
         collection_management_extent=('collection_management_extent', lambda s: first_nonempty(s)),
+        extent_extent=('extent_extent', lambda s: join_unique_values(s)),
         provenance=('provenance', lambda s: first_nonempty(s)),
         resource_title=('resource_title', lambda s: first_nonempty(s)),
     ).reset_index()
@@ -306,6 +324,7 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
     print(f"Filtered groups by status: {before} -> {after}", file=sys.stderr)
 
     agg['time_score_raw'] = agg.apply(lambda r: time_score_from_bands(r.get('accession_date', ''), time_bands), axis=1)
+    agg['date_score'] = agg['time_score_raw'].astype(int)
     agg['priority_score_raw'] = agg['priority_max'].astype(int)
     agg['subject_count_raw'] = agg['subject_count'].astype(int)
 
@@ -327,6 +346,10 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
             out_df[c] = agg['processing_hours_sum']
         elif c == 'collection_management_processing_priority':
             out_df[c] = agg['priority_max']
+        elif c == 'extent_extent':
+            out_df[c] = agg['extent_extent']
+        elif c == 'date_score':
+            out_df[c] = agg['date_score']
         elif c == 'subject_term':
             out_df[c] = agg['subject_count'].astype(str)
         elif c in agg.columns:
@@ -352,14 +375,13 @@ def main() -> int:
     default_columns = [
         'identifier',
         'accession_date',
-        'collection_management_extent',
-        'collection_management_processing_hours_total',
+        'extent_extent',
         'collection_management_processing_priority',
         'collection_management_processing_status',
         'provenance',
         'resource_title',
         'subject_term',
-        'subject_source',
+        'date_score',
     ]
     cols = args.columns if args.columns else default_columns
 
