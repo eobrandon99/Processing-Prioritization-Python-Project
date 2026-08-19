@@ -7,7 +7,7 @@ BUG - script double-counts subject score if multiple extents
 Include link to ASpace search for accession number
 - cannot link straight to accession bc we can't pull accession archival object ids from report
 
-List associated donor
+List associated donor (name, not donor no.)
 - Pull from agents.csv, eliminate everything that doesn't have "Source"
 - Map agent to accession identifier
 
