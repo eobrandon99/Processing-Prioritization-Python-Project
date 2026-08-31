@@ -1,5 +1,7 @@
 **Known issues**
-Cannot run by double-clicking python file, have to run from CLI
+- Cannot run by double-clicking python file, have to run from CLI
+- Fixing output report default column width
+
 
 **Data we cannot get from report**
 - donor number

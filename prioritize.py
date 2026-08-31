@@ -404,8 +404,8 @@ def _save_df(df: pd.DataFrame, path: str) -> None:
             for col_idx, col_name in enumerate(df.columns, start=1):
                 letter = openpyxl.utils.get_column_letter(col_idx)
                 content_len = df.iloc[:, col_idx - 1].fillna('').astype(str).map(len).max() if len(df) else 0
-                longest = max(len(str(col_name)), int(content_len))
-                ws.column_dimensions[letter].width = min(max(longest + 2, 10), 30)
+                longest = max(int(content_len), len(str(col_name)))
+                ws.column_dimensions[letter].width = min(max(longest + 2, 10), 20)
                 cell = ws.cell(row=1, column=col_idx)
                 cell.font = Font(bold=True)
             if 'accession_url' in df.columns:
