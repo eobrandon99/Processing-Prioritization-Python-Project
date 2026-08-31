@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """
 Usage:
-  python prioritize.py -i data/accessions.csv -o prioritized_accessions.csv
-  python prioritize.py --config-dir config -i data/accessions.csv -o prioritized_accessions.csv
+  python prioritize.py -i data/accessions.csv -o prioritized_accessions.xlsx
+  python prioritize.py --config-dir config -i data/accessions.csv -o prioritized_accessions.xlsx
 
 This script:
 - detects the real header row in the ASpace accessions export
-- cleans uneven rows and embedded-newline fields into a temporary CSV
+- cleans uneven rows and embedded-newline fields
 - filters rows by `linked_agent_role == 'Source'` when that column is present
 - aggregates by `identifier` and scores grouped records using the editable CSV configs in `config/`
-- writes a ranked CSV sorted by the computed priority score
+- falls back to a legacy workbook (`--legacy-data`, e.g. `data/legacy-data.xlsx`) for the subject
+  score when an accession has no subject data of its own in the input CSV
+- writes a ranked report sorted by the computed priority score, as an Excel (.xlsx) file by
+  default, or a .csv file if the output path ends in .csv
 
 The config directory is resolved in this order:
 1. `--config-dir` if supplied
@@ -25,9 +28,19 @@ import os
 import re
 import sys
 import tempfile
+import urllib.parse
 from typing import Any, Dict, List, Tuple
 
+import openpyxl.utils
 import pandas as pd
+from openpyxl.styles import Font
+
+ACCESSION_SEARCH_URL = "https://bentley.archivesspace.lib.umich.edu/accessions?utf8=%E2%9C%93&sort=title_sort+asc&q={}"
+
+
+"""Builds an ArchivesSpace accession search URL for the given identifier"""
+def accession_search_url(identifier: str) -> str:
+    return ACCESSION_SEARCH_URL.format(urllib.parse.quote(str(identifier), safe=''))
 
 """Looks for a header row in the raw ASpace accessions report"""
 def find_header_row(path: str, look_for: List[str], max_rows: int = 200) -> int:
@@ -132,18 +145,28 @@ def priority_score_from_text(text: str, mapping: Dict[str, int]) -> int:
     return mapping.get("", 1)
 
 
-def subject_count_for_group(series_term: Any, series_source: Any) -> int:
+def _subject_category_terms(series_term: Any, series_source: Any) -> List[str]:
     term_series = series_term if isinstance(series_term, pd.Series) else pd.Series([series_term])
     source_series = series_source if isinstance(series_source, pd.Series) else pd.Series([series_source])
 
     src = source_series.fillna("").astype(str).str.lower()
     mask = src.str.contains("subject category")
-    terms = term_series.fillna("").astype(str)
-    count = (terms[mask].str.strip() != "").sum()
-    try:
-        return int(count)
-    except Exception:
-        return 0
+    terms = term_series[mask].fillna("").astype(str).str.strip()
+    unique_terms: List[str] = []
+    seen = set()
+    for t in terms:
+        if t != "" and t.casefold() not in seen:
+            seen.add(t.casefold())
+            unique_terms.append(t)
+    return unique_terms
+
+
+def subject_count_for_group(series_term: Any, series_source: Any) -> int:
+    return len(_subject_category_terms(series_term, series_source))
+
+
+def subjects_for_group(series_term: Any, series_source: Any) -> str:
+    return '; '.join(sorted(_subject_category_terms(series_term, series_source), key=str.casefold))
 
 
 def first_nonempty(series: pd.Series) -> str:
@@ -180,6 +203,117 @@ def sum_numeric(series: pd.Series) -> float:
         except Exception:
             continue
     return total
+
+
+"""Normalizes an accession identifier so legacy (e.g. 790.0) and current (790) forms match"""
+def normalize_identifier(value: Any) -> str:
+    if value is None:
+        return ''
+    s = str(value).strip()
+    try:
+        f = float(s)
+        if f.is_integer():
+            return str(int(f))
+    except (TypeError, ValueError):
+        pass
+    return s
+
+
+LEGACY_SHEET_NAME = 'Accession Data and Scores'
+LEGACY_IDENTIFIER_COL = 'E'
+LEGACY_MHC_AREA_COL = 'AT'
+LEGACY_UA_AREA_COL = 'AU'
+LEGACY_IDENTITY_DESCRIPTORS_COL = 'AX'
+
+
+"""Loads the legacy workbook's fallback subject score (0-3) per accession identifier.
+
+Score is 1 for each of: a non-blank Primary MHC Collecting Area (AT), a non-blank
+Primary UA Collecting Area (AU), and a non-zero Identity Descriptors count (AX).
+Used only for accessions where the current export has no subject data of its own.
+"""
+def load_legacy_subject_scores(path: str) -> Dict[str, int]:
+    if not path or not os.path.exists(path):
+        return {}
+    try:
+        wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+        if LEGACY_SHEET_NAME not in wb.sheetnames:
+            print(f"Warning: legacy data workbook '{path}' has no sheet '{LEGACY_SHEET_NAME}'; skipping fallback", file=sys.stderr)
+            return {}
+        ws = wb[LEGACY_SHEET_NAME]
+        ident_idx = openpyxl.utils.column_index_from_string(LEGACY_IDENTIFIER_COL) - 1
+        at_idx = openpyxl.utils.column_index_from_string(LEGACY_MHC_AREA_COL) - 1
+        au_idx = openpyxl.utils.column_index_from_string(LEGACY_UA_AREA_COL) - 1
+        ax_idx = openpyxl.utils.column_index_from_string(LEGACY_IDENTITY_DESCRIPTORS_COL) - 1
+
+        scores: Dict[str, int] = {}
+        for row in ws.iter_rows(min_row=2, values_only=True):
+            if len(row) <= ax_idx:
+                continue
+            ident = row[ident_idx]
+            if ident is None or str(ident).strip() == '':
+                continue
+            key = normalize_identifier(ident)
+
+            score = 0
+            at_val = row[at_idx]
+            if at_val is not None and str(at_val).strip() != '':
+                score += 1
+            au_val = row[au_idx]
+            if au_val is not None and str(au_val).strip() != '':
+                score += 1
+            ax_val = row[ax_idx]
+            ax_str = '' if ax_val is None else str(ax_val).strip()
+            try:
+                ax_num = float(ax_str) if ax_str != '' else 0.0
+            except ValueError:
+                ax_num = 0.0
+            if ax_num != 0:
+                score += 1
+
+            scores[key] = score
+        return scores
+    except Exception as exc:
+        print(f"Warning: could not read legacy data workbook '{path}': {exc}", file=sys.stderr)
+        return {}
+
+
+"""Loads donor name(s) per accession identifier from the agents export.
+
+Uses agent_name_sort_name (C), accession_identifier (T), and accession_role (V),
+keeping only rows where accession_role == 'Source'. Multiple source agents for the
+same accession are joined with '; '.
+"""
+def load_donor_map(path: str) -> Dict[str, str]:
+    if not path or not os.path.exists(path):
+        return {}
+    required = ['accession_identifier', 'agent_name_sort_name', 'accession_role']
+    try:
+        header_row = find_header_row(path, required)
+        df = pd.read_csv(path, skiprows=header_row, dtype=str, keep_default_na=False, encoding='utf-8-sig')
+        df.columns = df.columns.str.strip()
+        if not set(required).issubset(df.columns):
+            print(f"Warning: agents data '{path}' missing expected columns; skipping donor lookup", file=sys.stderr)
+            return {}
+
+        mask = df['accession_role'].str.strip().str.lower() == 'source'
+        sub = df[mask]
+
+        donor_map: Dict[str, str] = {}
+        for ident, group in sub.groupby('accession_identifier'):
+            key = normalize_identifier(ident)
+            names: List[str] = []
+            seen = set()
+            for name in group['agent_name_sort_name']:
+                n = str(name).strip()
+                if n and n.casefold() not in seen:
+                    seen.add(n.casefold())
+                    names.append(n)
+            donor_map[key] = '; '.join(names)
+        return donor_map
+    except Exception as exc:
+        print(f"Warning: could not read agents data '{path}': {exc}", file=sys.stderr)
+        return {}
 
 
 def clean_and_load(input_path: str) -> pd.DataFrame:
@@ -246,24 +380,69 @@ def resolve_output_path(output_path: str) -> str:
     return out_path
 
 
-def write_output_csv(df: pd.DataFrame, output_path: str) -> str:
+"""Groups each donor block's rows so it can be collapsed in Excel, leaving the
+top (highest-scoring) row of each group visible as the group's summary row."""
+def _apply_donor_group_outline(ws, donor_group_ranks: List[int]) -> None:
+    ws.sheet_properties.outlinePr.summaryBelow = False
+    start = 0
+    n = len(donor_group_ranks)
+    for i in range(1, n + 1):
+        if i == n or donor_group_ranks[i] != donor_group_ranks[start]:
+            group_size = i - start
+            for offset in range(1, group_size):
+                excel_row = start + offset + 2  # +1 for header row, +1 for 1-based indexing
+                ws.row_dimensions[excel_row].outline_level = 1
+            start = i
+
+
+def _save_df(df: pd.DataFrame, path: str) -> None:
+    if path.lower().endswith('.xlsx'):
+        with pd.ExcelWriter(path, engine='openpyxl') as writer:
+            df.to_excel(writer, index=False, sheet_name='Prioritized Accessions')
+            ws = writer.sheets['Prioritized Accessions']
+            ws.freeze_panes = 'A2'
+            for col_idx, col_name in enumerate(df.columns, start=1):
+                letter = openpyxl.utils.get_column_letter(col_idx)
+                content_len = df.iloc[:, col_idx - 1].fillna('').astype(str).map(len).max() if len(df) else 0
+                longest = max(len(str(col_name)), int(content_len))
+                ws.column_dimensions[letter].width = min(max(longest + 2, 10), 30)
+                cell = ws.cell(row=1, column=col_idx)
+                cell.font = Font(bold=True)
+            if 'accession_url' in df.columns:
+                url_loc = df.columns.get_loc('accession_url')
+                assert isinstance(url_loc, int)
+                url_col = url_loc + 1
+                for row_idx, url in enumerate(df['accession_url'], start=2):
+                    if not url:
+                        continue
+                    cell = ws.cell(row=row_idx, column=url_col)
+                    cell.hyperlink = url
+                    cell.style = 'Hyperlink'
+                ws.column_dimensions[openpyxl.utils.get_column_letter(url_col)].width = 20
+            if 'donor_group_rank' in df.columns:
+                _apply_donor_group_outline(ws, df['donor_group_rank'].tolist())
+    else:
+        df.to_csv(path, index=False, encoding='utf-8')
+
+
+def write_output_file(df: pd.DataFrame, output_path: str) -> str:
     path = resolve_output_path(output_path)
     try:
-        df.to_csv(path, index=False, encoding='utf-8')
+        _save_df(df, path)
         return path
     except PermissionError:
-        stem = os.path.splitext(os.path.basename(path))[0]
+        stem, ext = os.path.splitext(os.path.basename(path))
         ts = pd.Timestamp.now().strftime('%Y%m%d_%H%M%S')
-        alt = os.path.join(os.path.dirname(path), f'{stem}_{ts}.csv')
+        alt = os.path.join(os.path.dirname(path), f'{stem}_{ts}{ext}')
         try:
-            df.to_csv(alt, index=False, encoding='utf-8')
+            _save_df(df, alt)
             print(f"Warning: output file '{path}' is not writable; wrote to '{alt}' instead.", file=sys.stderr)
             return alt
         except PermissionError:
             raise
 
 
-def run_pipeline(input_path: str, output_path: str, columns: List[str], config_dir: str | None = None) -> int:
+def run_pipeline(input_path: str, output_path: str, columns: List[str], config_dir: str | None = None, legacy_data_path: str | None = None, agents_data_path: str | None = None) -> int:
     base = os.path.dirname(__file__)
 
     def config_path(filename: str) -> str:
@@ -298,6 +477,7 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
         accession_date_min=('_accession_dt', lambda s: s.min()),
         priority_max=('_priority_num', lambda s: int(s.max()) if len(s) > 0 else 0),
         subject_count=('subject_term', lambda s: subject_count_for_group(s, df.loc[s.index, 'subject_source'])),
+        subjects=('subject_term', lambda s: subjects_for_group(s, df.loc[s.index, 'subject_source'])),
         processing_hours_sum=('collection_management_processing_hours_total', lambda s: sum_numeric(s)),
         collection_management_processing_status=(
             'collection_management_processing_status',
@@ -305,8 +485,6 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
         ),
         collection_management_extent=('collection_management_extent', lambda s: first_nonempty(s)),
         extent_extent=('extent_extent', lambda s: join_unique_values(s)),
-        provenance=('provenance', lambda s: first_nonempty(s)),
-        resource_title=('resource_title', lambda s: first_nonempty(s)),
     ).reset_index()
 
     agg['accession_date'] = agg['accession_date_min'].dt.strftime('%Y-%m-%d')
@@ -328,17 +506,71 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
     agg['priority_score_raw'] = agg['priority_max'].astype(int)
     agg['subject_count_raw'] = agg['subject_count'].astype(int)
 
+    legacy_scores = load_legacy_subject_scores(legacy_data_path) if legacy_data_path else {}
+    if legacy_scores:
+        def _subject_score_with_fallback(row):
+            if row['subject_count_raw'] > 0:
+                return row['subject_count_raw']
+            return legacy_scores.get(normalize_identifier(row[id_col]), 0)
+        used_fallback = (agg['subject_count_raw'] == 0) & agg[id_col].apply(lambda v: normalize_identifier(v) in legacy_scores)
+        agg['subject_count_raw'] = agg.apply(_subject_score_with_fallback, axis=1)
+        agg['subject_count'] = agg['subject_count_raw']
+        print(f"Applied legacy subject-score fallback to {int(used_fallback.sum())} accession(s)", file=sys.stderr)
+
     agg['priority_score'] = (
         agg['time_score_raw'] * weights.get('time_in_backlog', 0.5)
         + agg['priority_score_raw'] * weights.get('assigned_priority', 0.2)
         + agg['subject_count_raw'] * weights.get('subject_categories', 0.3)
     )
 
+    # rank purely by score, before donor grouping reorders the rows
     agg = agg.sort_values(by='priority_score', ascending=False)
+    agg['ungrouped_rank'] = range(1, len(agg) + 1)
+
+    donor_map = load_donor_map(agents_data_path) if agents_data_path else {}
+    agg['donor'] = agg[id_col].apply(lambda v: donor_map.get(normalize_identifier(v), ''))
+
+    # --- group accessions by (individual) donor, prioritize each group by its highest-scoring accession ---
+    def split_donors(text: str) -> List[str]:
+        if not text:
+            return []
+        return [d.strip() for d in str(text).split(';') if d.strip()]
+
+    donor_best_score: Dict[str, float] = {}
+    for donor_text, score in zip(agg['donor'], agg['priority_score']):
+        for name in split_donors(donor_text):
+            key = name.casefold()
+            if score > donor_best_score.get(key, float('-inf')):
+                donor_best_score[key] = score
+
+    def best_donor_group(donor_text: str, own_score: float) -> Tuple[str, float]:
+        names = split_donors(donor_text)
+        if not names:
+            return ('', own_score)
+        best = max(names, key=lambda n: (donor_best_score.get(n.casefold(), own_score), n.casefold()))
+        return (best, donor_best_score.get(best.casefold(), own_score))
+
+    groupings = [best_donor_group(d, s) for d, s in zip(agg['donor'], agg['priority_score'])]
+    agg['donor_group'] = [g[0] for g in groupings]
+    agg['donor_group_score'] = [g[1] for g in groupings]
+
+    donor_sort_key = [
+        g.casefold() if g else f'__no_donor__{ident}'
+        for g, ident in zip(agg['donor_group'], agg[id_col])
+    ]
+    order = sorted(set(zip(donor_sort_key, agg['donor_group_score'])), key=lambda t: (-t[1], t[0]))
+    donor_group_rank_map = {key: i + 1 for i, (key, _) in enumerate(order)}
+    agg['donor_group_rank'] = [donor_group_rank_map[k] for k in donor_sort_key]
+
+    agg = agg.sort_values(by=['donor_group_rank', 'priority_score'], ascending=[True, False])
     agg['priority_rank'] = range(1, len(agg) + 1)
 
     out_df = pd.DataFrame()
     out_df['identifier'] = agg[id_col]
+    out_df['donor'] = agg['donor']
+    out_df['donor_group_rank'] = agg['donor_group_rank']
+    out_df['donor_group_score'] = agg['donor_group_score']
+    out_df['accession_url'] = agg[id_col].apply(accession_search_url)
     for c in columns:
         if c == 'accession_date':
             out_df[c] = agg['accession_date']
@@ -358,9 +590,16 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
             out_df[c] = ''
 
     out_df.insert(0, 'priority_score', agg['priority_score'].tolist())
+    out_df.insert(0, 'ungrouped_rank', agg['ungrouped_rank'].tolist())
     out_df.insert(0, 'priority_rank', agg['priority_rank'].tolist())
 
-    final_output = write_output_csv(out_df, output_path)
+    out_df = out_df.rename(columns={
+        'collection_management_processing_status': 'proc_status',
+        'collection_management_processing_priority': 'urgency_score',
+        'subject_term': 'subject_score',
+    })
+
+    final_output = write_output_file(out_df, output_path)
     print(f'Wrote {len(out_df)} grouped records to {final_output}')
     return 0
 
@@ -368,9 +607,11 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
 def main() -> int:
     parser = argparse.ArgumentParser(description='Combined generate+rank prioritization')
     parser.add_argument('--input', '-i', default='accessions.csv')
-    parser.add_argument('--output', '-o', default='prioritized_accessions.csv')
+    parser.add_argument('--output', '-o', default='prioritized_accessions.xlsx')
     parser.add_argument('--columns', '-c', nargs='+')
     parser.add_argument('--config-dir', dest='config_dir', help='Optional directory containing config CSVs (scoring_weights.csv, priority_mapping.csv, time_bands.csv)')
+    parser.add_argument('--legacy-data', dest='legacy_data', help="Optional legacy workbook (.xlsx) used as a subject-score fallback for accessions with no subject data in the input CSV")
+    parser.add_argument('--agents-data', dest='agents_data', help="Optional agents export (agents.csv) used to look up the donor (Source agent) name for each accession")
     args = parser.parse_args()
     default_columns = [
         'identifier',
@@ -378,9 +619,8 @@ def main() -> int:
         'extent_extent',
         'collection_management_processing_priority',
         'collection_management_processing_status',
-        'provenance',
-        'resource_title',
         'subject_term',
+        'subjects',
         'date_score',
     ]
     cols = args.columns if args.columns else default_columns
@@ -406,7 +646,46 @@ def main() -> int:
             print(f"Error: input file '{input_path}' not found and no fallback located.", file=sys.stderr)
             return 2
 
-    return run_pipeline(input_path, args.output, cols, config_dir=args.config_dir)
+    legacy_data_path = args.legacy_data
+    if not legacy_data_path:
+        candidates = [
+            'legacy-data.xlsx',
+            os.path.join('data', 'legacy-data.xlsx'),
+            os.path.join('input', 'legacy-data.xlsx'),
+        ]
+        for c in candidates:
+            if os.path.exists(c):
+                legacy_data_path = c
+                break
+    if legacy_data_path and os.path.exists(legacy_data_path):
+        print(f"Using legacy subject-score fallback data from '{legacy_data_path}'", file=sys.stderr)
+    else:
+        legacy_data_path = None
+
+    agents_data_path = args.agents_data
+    if not agents_data_path:
+        candidates = [
+            'agents.csv',
+            os.path.join('data', 'agents.csv'),
+            os.path.join('input', 'agents.csv'),
+        ]
+        for c in candidates:
+            if os.path.exists(c):
+                agents_data_path = c
+                break
+    if agents_data_path and os.path.exists(agents_data_path):
+        print(f"Using donor lookup data from '{agents_data_path}'", file=sys.stderr)
+    else:
+        agents_data_path = None
+
+    return run_pipeline(
+        input_path,
+        args.output,
+        cols,
+        config_dir=args.config_dir,
+        legacy_data_path=legacy_data_path,
+        agents_data_path=agents_data_path,
+    )
 
 
 if __name__ == '__main__':
