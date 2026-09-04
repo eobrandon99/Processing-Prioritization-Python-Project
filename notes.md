@@ -39,6 +39,11 @@
 - Carolyn mentioned wanting a way to indicate IHP collections...
   - Could add that as an additional subject heading
   - Could add a BHL classification to indicate, but can't access that in the data until we update.
+  - What does Carolyn look at when evaluating IHP collections?
+
+**Re: implementation of legacy data**
+- currently, only adds 1 to subject score if ANY 'identity descriptors'
+- should add same number of points as # id descriptors?
 
 
 

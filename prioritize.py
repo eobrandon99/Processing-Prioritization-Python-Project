@@ -563,13 +563,10 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
     agg['donor_group_rank'] = [donor_group_rank_map[k] for k in donor_sort_key]
 
     agg = agg.sort_values(by=['donor_group_rank', 'priority_score'], ascending=[True, False])
-    agg['priority_rank'] = range(1, len(agg) + 1)
 
     out_df = pd.DataFrame()
     out_df['identifier'] = agg[id_col]
     out_df['donor'] = agg['donor']
-    out_df['donor_group_rank'] = agg['donor_group_rank']
-    out_df['donor_group_score'] = agg['donor_group_score']
     out_df['accession_url'] = agg[id_col].apply(accession_search_url)
     for c in columns:
         if c == 'accession_date':
@@ -590,8 +587,8 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
             out_df[c] = ''
 
     out_df.insert(0, 'priority_score', agg['priority_score'].tolist())
-    out_df.insert(0, 'ungrouped_rank', agg['ungrouped_rank'].tolist())
-    out_df.insert(0, 'priority_rank', agg['priority_rank'].tolist())
+    out_df.insert(0, 'individual_rank', agg['ungrouped_rank'].tolist())
+    out_df.insert(0, 'donor_group_rank', agg['donor_group_rank'].tolist())
 
     out_df = out_df.rename(columns={
         'collection_management_processing_status': 'proc_status',
