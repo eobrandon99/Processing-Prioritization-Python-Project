@@ -2,6 +2,7 @@
 - Cannot run by double-clicking python file, have to run from CLI
   - FIXED. Run by double-clicking the .bat file.
 - Fixing output report default column width
+  - Fixed. Added function to manually select column widths.
 
 
 **Data we cannot get from report**

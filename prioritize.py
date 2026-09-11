@@ -176,7 +176,7 @@ def first_nonempty(series: pd.Series) -> str:
     return ""
 
 
-def join_unique_values(series: pd.Series) -> str:
+def unique_values_list(series: pd.Series) -> List[str]:
     values: List[str] = []
     seen = set()
     for v in series:
@@ -190,7 +190,11 @@ def join_unique_values(series: pd.Series) -> str:
             if cleaned and cleaned.lower() not in seen:
                 seen.add(cleaned.lower())
                 values.append(cleaned)
-    return '; '.join(values)
+    return values
+
+
+def join_unique_values(series: pd.Series) -> str:
+    return '; '.join(unique_values_list(series))
 
 
 def sum_numeric(series: pd.Series) -> float:
@@ -395,17 +399,29 @@ def _apply_donor_group_outline(ws, donor_group_ranks: List[int]) -> None:
             start = i
 
 
-def _save_df(df: pd.DataFrame, path: str) -> None:
+NARROW_COLUMN_WIDTHS = {'dnr_grp_rank': 11, 'donor': 30, 'ind_rank': 9, 'weighted_score': 10, 'subjects': 35, 
+                        'urgency_score': 13, 'subject_score': 13}
+
+
+def _save_df(df: pd.DataFrame, path: str, extent_cols: List[str] | None = None) -> None:
     if path.lower().endswith('.xlsx'):
         with pd.ExcelWriter(path, engine='openpyxl') as writer:
             df.to_excel(writer, index=False, sheet_name='Prioritized Accessions')
             ws = writer.sheets['Prioritized Accessions']
             ws.freeze_panes = 'A2'
+            if 'subjects' in df.columns:
+                subjects_loc = df.columns.get_loc('subjects')
+                assert isinstance(subjects_loc, int)
+                subjects_letter = openpyxl.utils.get_column_letter(subjects_loc + 1)
+                ws.auto_filter.ref = f'{subjects_letter}1:{subjects_letter}{len(df) + 1}'
             for col_idx, col_name in enumerate(df.columns, start=1):
                 letter = openpyxl.utils.get_column_letter(col_idx)
-                content_len = df.iloc[:, col_idx - 1].fillna('').astype(str).map(len).max() if len(df) else 0
-                longest = max(int(content_len), len(str(col_name)))
-                ws.column_dimensions[letter].width = min(max(longest + 2, 10), 20)
+                if col_name in NARROW_COLUMN_WIDTHS:
+                    ws.column_dimensions[letter].width = NARROW_COLUMN_WIDTHS[col_name]
+                else:
+                    content_len = df.iloc[:, col_idx - 1].fillna('').astype(str).map(len).max() if len(df) else 0
+                    longest = max(int(content_len), len(str(col_name)))
+                    ws.column_dimensions[letter].width = min(max(longest + 2, 10), 20)
                 cell = ws.cell(row=1, column=col_idx)
                 cell.font = Font(bold=True)
             if 'accession_url' in df.columns:
@@ -418,24 +434,32 @@ def _save_df(df: pd.DataFrame, path: str) -> None:
                     cell = ws.cell(row=row_idx, column=url_col)
                     cell.hyperlink = url
                     cell.style = 'Hyperlink'
-                ws.column_dimensions[openpyxl.utils.get_column_letter(url_col)].width = 20
-            if 'donor_group_rank' in df.columns:
-                _apply_donor_group_outline(ws, df['donor_group_rank'].tolist())
+                ws.column_dimensions[openpyxl.utils.get_column_letter(url_col)].width = 15
+            if 'dnr_grp_rank' in df.columns:
+                _apply_donor_group_outline(ws, df['dnr_grp_rank'].tolist())
+            if extent_cols and len(extent_cols) > 1:
+                first_loc = df.columns.get_loc(extent_cols[1])
+                last_loc = df.columns.get_loc(extent_cols[-1])
+                assert isinstance(first_loc, int) and isinstance(last_loc, int)
+                first_letter = openpyxl.utils.get_column_letter(first_loc + 1)
+                last_letter = openpyxl.utils.get_column_letter(last_loc + 1)
+                ws.sheet_properties.outlinePr.summaryRight = False
+                ws.column_dimensions.group(first_letter, last_letter, outline_level=1, hidden=True)
     else:
         df.to_csv(path, index=False, encoding='utf-8')
 
 
-def write_output_file(df: pd.DataFrame, output_path: str) -> str:
+def write_output_file(df: pd.DataFrame, output_path: str, extent_cols: List[str] | None = None) -> str:
     path = resolve_output_path(output_path)
     try:
-        _save_df(df, path)
+        _save_df(df, path, extent_cols=extent_cols)
         return path
     except PermissionError:
         stem, ext = os.path.splitext(os.path.basename(path))
         ts = pd.Timestamp.now().strftime('%Y%m%d_%H%M%S')
         alt = os.path.join(os.path.dirname(path), f'{stem}_{ts}{ext}')
         try:
-            _save_df(df, alt)
+            _save_df(df, alt, extent_cols=extent_cols)
             print(f"Warning: output file '{path}' is not writable; wrote to '{alt}' instead.", file=sys.stderr)
             return alt
         except PermissionError:
@@ -484,7 +508,7 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
             lambda s: ', '.join(dict.fromkeys([str(x).strip() for x in s if str(x).strip() != '']))
         ),
         collection_management_extent=('collection_management_extent', lambda s: first_nonempty(s)),
-        extent_extent=('extent_extent', lambda s: join_unique_values(s)),
+        extent_extent_list=('extent_extent', lambda s: unique_values_list(s)),
     ).reset_index()
 
     agg['accession_date'] = agg['accession_date_min'].dt.strftime('%Y-%m-%d')
@@ -565,6 +589,9 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
     agg = agg.sort_values(by=['donor_group_rank', 'priority_score'], ascending=[True, False])
 
     out_df = pd.DataFrame()
+    out_df['donor_group_rank'] = agg['donor_group_rank']
+    out_df['individual_rank'] = agg['ungrouped_rank']
+    out_df['priority_score'] = agg['priority_score']
     out_df['identifier'] = agg[id_col]
     out_df['donor'] = agg['donor']
     out_df['accession_url'] = agg[id_col].apply(accession_search_url)
@@ -576,7 +603,9 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
         elif c == 'collection_management_processing_priority':
             out_df[c] = agg['priority_max']
         elif c == 'extent_extent':
-            out_df[c] = agg['extent_extent']
+            max_extent_count = int(agg['extent_extent_list'].map(len).max()) if len(agg) else 0
+            for i in range(max_extent_count):
+                out_df[f'extent_{i + 1}'] = agg['extent_extent_list'].map(lambda lst, i=i: lst[i] if i < len(lst) else '')
         elif c == 'date_score':
             out_df[c] = agg['date_score']
         elif c == 'subject_term':
@@ -586,17 +615,27 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
         else:
             out_df[c] = ''
 
-    out_df.insert(0, 'priority_score', agg['priority_score'].tolist())
-    out_df.insert(0, 'individual_rank', agg['ungrouped_rank'].tolist())
-    out_df.insert(0, 'donor_group_rank', agg['donor_group_rank'].tolist())
-
     out_df = out_df.rename(columns={
+        'donor_group_rank': 'dnr_grp_rank',
+        'individual_rank': 'ind_rank',
+        'priority_score': 'weighted_score',
         'collection_management_processing_status': 'proc_status',
         'collection_management_processing_priority': 'urgency_score',
         'subject_term': 'subject_score',
     })
 
-    final_output = write_output_file(out_df, output_path)
+    extent_cols = [c for c in out_df.columns if re.fullmatch(r'extent_\d+', c)]
+    desired_order = (
+        ['dnr_grp_rank', 'ind_rank', 'weighted_score', 'donor', 'identifier', 'proc_status',
+         'accession_url', 'accession_date', 'date_score']
+        + extent_cols
+        + ['urgency_score', 'subjects', 'subject_score']
+    )
+    ordered = [c for c in desired_order if c in out_df.columns]
+    remaining = [c for c in out_df.columns if c not in ordered]
+    out_df = out_df[ordered + remaining]
+
+    final_output = write_output_file(out_df, output_path, extent_cols=extent_cols)
     print(f'Wrote {len(out_df)} grouped records to {final_output}')
     return 0
 
