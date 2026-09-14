@@ -603,9 +603,10 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
         elif c == 'collection_management_processing_priority':
             out_df[c] = agg['priority_max']
         elif c == 'extent_extent':
-            max_extent_count = int(agg['extent_extent_list'].map(len).max()) if len(agg) else 0
+            extent_lists: List[List[str]] = agg['extent_extent_list'].tolist()
+            max_extent_count = max((len(lst) for lst in extent_lists), default=0)
             for i in range(max_extent_count):
-                out_df[f'extent_{i + 1}'] = agg['extent_extent_list'].map(lambda lst, i=i: lst[i] if i < len(lst) else '')
+                out_df[f'extent_{i + 1}'] = [lst[i] if i < len(lst) else '' for lst in extent_lists]
         elif c == 'date_score':
             out_df[c] = agg['date_score']
         elif c == 'subject_term':

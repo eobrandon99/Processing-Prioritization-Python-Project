@@ -15,7 +15,7 @@
 **Comments**
 - visibility to subect fields
   - DONE
-  - BUT not yet automatically sortable. Now only lists them as text.
+  - Can be sorted using the Auto-filter dropdown and searching with text.
 - output to Excel spreadsheet
   - DONE
 - is the number of subjects the right way to go about prioritizing?
