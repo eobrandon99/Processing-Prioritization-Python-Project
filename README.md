@@ -1,4 +1,4 @@
-# Processing Prioritization
+# Processing Prioritization Python Project (P4)
 
 A single-script pipeline that turns raw ArchivesSpace custom report data into a ranked, donor-grouped Excel (or CSV) report for backlog processing prioritization.
 
