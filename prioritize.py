@@ -38,12 +38,12 @@ from openpyxl.styles import Font
 ACCESSION_SEARCH_URL = "https://bentley.archivesspace.lib.umich.edu/accessions?utf8=%E2%9C%93&sort=title_sort+asc&q={}"
 
 
-"""Builds an ArchivesSpace accession search URL for the given identifier"""
 def accession_search_url(identifier: str) -> str:
+    """Builds an ArchivesSpace accession search URL for the given identifier"""
     return ACCESSION_SEARCH_URL.format(urllib.parse.quote(str(identifier), safe=''))
 
-"""Looks for a header row in the raw ASpace accessions report"""
 def find_header_row(path: str, look_for: List[str], max_rows: int = 200) -> int:
+    """Looks for a header row in the raw ASpace accessions report"""
     with open(path, newline='', encoding='utf-8-sig') as f:
         reader = csv.reader(f)
         for i, row in enumerate(reader):
@@ -56,8 +56,8 @@ def find_header_row(path: str, look_for: List[str], max_rows: int = 200) -> int:
                     return i
     return 0
 
-"""Loads user-defined time bands from config csv"""
 def load_time_bands(path: str) -> List[Tuple[float, float, int]]:
+    """Loads user-defined time bands from config csv"""
     if not os.path.exists(path):
         return [(0, 2.999, 1), (3, 5.999, 2), (6, 8.999, 3), (9, 999, 4)]
     df = pd.read_csv(path, dtype=str)
@@ -72,8 +72,8 @@ def load_time_bands(path: str) -> List[Tuple[float, float, int]]:
             continue
     return bands
 
-"""Loads user-defined priority mapping from config csv"""
 def load_priority_mapping(path: str) -> Dict[str, int]:
+    """Loads user-defined priority mapping from config csv"""
     if not os.path.exists(path):
         return {"": 1, "low": 2, "medium": 3, "high": 4}
     df = pd.read_csv(path, dtype=str)
@@ -88,8 +88,8 @@ def load_priority_mapping(path: str) -> Dict[str, int]:
         mapping[key] = val
     return mapping
 
-"""Loads user-defined scoring weights from config csv"""
 def load_weights(path: str) -> Dict[str, float]:
+    """Loads user-defined scoring weights from config csv"""
     defaults = {"time_in_backlog": 0.5, "assigned_priority": 0.2, "subject_categories": 0.3}
     if not os.path.exists(path):
         return defaults
@@ -109,8 +109,8 @@ def load_weights(path: str) -> Dict[str, float]:
     except Exception:
         return defaults
 
-"""Calculates years since accession date"""
 def years_since(date_val) -> float | None:
+    """Calculates years since accession date"""
     if pd.isna(date_val) or date_val is None or str(date_val).strip() == "":
         return None
     try:
@@ -122,8 +122,8 @@ def years_since(date_val) -> float | None:
     except Exception:
         return None
 
-"""Calculates time score based on years since accession and defined bands"""
 def time_score_from_bands(accession_date, bands: List[Tuple[float, float, int]]) -> int:
+    """Calculates time score based on years since accession and defined bands"""
     yrs = years_since(accession_date)
     if yrs is None:
         return 0
@@ -209,8 +209,8 @@ def sum_numeric(series: pd.Series) -> float:
     return total
 
 
-"""Normalizes an accession identifier so legacy (e.g. 790.0) and current (790) forms match"""
 def normalize_identifier(value: Any) -> str:
+    """Normalizes an accession identifier so legacy (e.g. 790.0) and current (790) forms match"""
     if value is None:
         return ''
     s = str(value).strip()
@@ -230,13 +230,13 @@ LEGACY_UA_AREA_COL = 'AU'
 LEGACY_IDENTITY_DESCRIPTORS_COL = 'AX'
 
 
-"""Loads the legacy workbook's fallback subject score (0-3) per accession identifier.
-
-Score is 1 for each of: a non-blank Primary MHC Collecting Area (AT), a non-blank
-Primary UA Collecting Area (AU), and a non-zero Identity Descriptors count (AX).
-Used only for accessions where the current export has no subject data of its own.
-"""
 def load_legacy_subject_scores(path: str) -> Dict[str, int]:
+    """Loads the legacy workbook's fallback subject score (0-3) per accession identifier.
+
+    Score is 1 for each of: a non-blank Primary MHC Collecting Area (AT), a non-blank
+    Primary UA Collecting Area (AU), and a non-zero Identity Descriptors count (AX).
+    Used only for accessions where the current export has no subject data of its own.
+    """
     if not path or not os.path.exists(path):
         return {}
     try:
@@ -282,13 +282,13 @@ def load_legacy_subject_scores(path: str) -> Dict[str, int]:
         return {}
 
 
-"""Loads donor name(s) per accession identifier from the agents export.
-
-Uses agent_name_sort_name (C), accession_identifier (T), and accession_role (V),
-keeping only rows where accession_role == 'Source'. Multiple source agents for the
-same accession are joined with '; '.
-"""
 def load_donor_map(path: str) -> Dict[str, str]:
+    """Loads donor name(s) per accession identifier from the agents export.
+
+    Uses agent_name_sort_name (C), accession_identifier (T), and accession_role (V),
+    keeping only rows where accession_role == 'Source'. Multiple source agents for the
+    same accession are joined with '; '.
+    """
     if not path or not os.path.exists(path):
         return {}
     required = ['accession_identifier', 'agent_name_sort_name', 'accession_role']
@@ -384,9 +384,9 @@ def resolve_output_path(output_path: str) -> str:
     return out_path
 
 
-"""Groups each donor block's rows so it can be collapsed in Excel, leaving the
-top (highest-scoring) row of each group visible as the group's summary row."""
 def _apply_donor_group_outline(ws, donor_group_ranks: List[int]) -> None:
+    """Groups each donor block's rows so it can be collapsed in Excel, leaving the
+    top (highest-scoring) row of each group visible as the group's summary row."""
     ws.sheet_properties.outlinePr.summaryBelow = False
     start = 0
     n = len(donor_group_ranks)

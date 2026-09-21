@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+
+prioritized_accessions.xlsx
+prioritized_accessions.csv
