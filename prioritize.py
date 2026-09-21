@@ -35,12 +35,21 @@ import openpyxl.utils
 import pandas as pd
 from openpyxl.styles import Font
 
-ACCESSION_SEARCH_URL = "https://bentley.archivesspace.lib.umich.edu/accessions?utf8=%E2%9C%93&sort=title_sort+asc&q={}"
+DEFAULT_ACCESSION_SEARCH_URL_BASE = "https://bentley.archivesspace.lib.umich.edu/accessions?utf8=%E2%9C%93&sort=title_sort+asc&q="
 
 
-def accession_search_url(identifier: str) -> str:
+def load_url_base(path: str) -> str:
+    """Loads the accession search URL base from a config text file"""
+    if not path or not os.path.exists(path):
+        return DEFAULT_ACCESSION_SEARCH_URL_BASE
+    with open(path, encoding='utf-8-sig') as f:
+        base = f.read().strip()
+    return base or DEFAULT_ACCESSION_SEARCH_URL_BASE
+
+
+def accession_search_url(identifier: str, url_base: str = DEFAULT_ACCESSION_SEARCH_URL_BASE) -> str:
     """Builds an ArchivesSpace accession search URL for the given identifier"""
-    return ACCESSION_SEARCH_URL.format(urllib.parse.quote(str(identifier), safe=''))
+    return url_base + urllib.parse.quote(str(identifier), safe='')
 
 def find_header_row(path: str, look_for: List[str], max_rows: int = 200) -> int:
     """Looks for a header row in the raw ASpace accessions report"""
@@ -396,6 +405,7 @@ def _apply_donor_group_outline(ws, donor_group_ranks: List[int]) -> None:
             for offset in range(1, group_size):
                 excel_row = start + offset + 2  # +1 for header row, +1 for 1-based indexing
                 ws.row_dimensions[excel_row].outline_level = 1
+                ws.row_dimensions[excel_row].hidden = True
             start = i
 
 
@@ -484,6 +494,7 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
     weights = load_weights(config_path('scoring_weights.csv'))
     pri_map = load_priority_mapping(config_path('priority_mapping.csv'))
     time_bands = load_time_bands(config_path('time_bands.csv'))
+    url_base = load_url_base(config_path('url_base.txt'))
 
     df = clean_and_load(input_path)
 
@@ -509,6 +520,7 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
         ),
         collection_management_extent=('collection_management_extent', lambda s: first_nonempty(s)),
         extent_extent_list=('extent_extent', lambda s: unique_values_list(s)),
+        location=('user_defined_text_1', lambda s: first_nonempty(s)),
     ).reset_index()
 
     agg['accession_date'] = agg['accession_date_min'].dt.strftime('%Y-%m-%d')
@@ -594,7 +606,7 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
     out_df['priority_score'] = agg['priority_score']
     out_df['identifier'] = agg[id_col]
     out_df['donor'] = agg['donor']
-    out_df['accession_url'] = agg[id_col].apply(accession_search_url)
+    out_df['accession_url'] = agg[id_col].apply(lambda v: accession_search_url(v, url_base))
     for c in columns:
         if c == 'accession_date':
             out_df[c] = agg['accession_date']
@@ -611,6 +623,8 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
             out_df[c] = agg['date_score']
         elif c == 'subject_term':
             out_df[c] = agg['subject_count'].astype(str)
+        elif c == 'user_defined_text_1':
+            out_df['location'] = agg['location']
         elif c in agg.columns:
             out_df[c] = agg[c]
         else:
@@ -630,7 +644,7 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
         ['dnr_grp_rank', 'ind_rank', 'weighted_score', 'donor', 'identifier', 'proc_status',
          'accession_url', 'accession_date', 'date_score']
         + extent_cols
-        + ['urgency_score', 'subjects', 'subject_score']
+        + ['location', 'urgency_score', 'subjects', 'subject_score']
     )
     ordered = [c for c in desired_order if c in out_df.columns]
     remaining = [c for c in out_df.columns if c not in ordered]
@@ -654,6 +668,7 @@ def main() -> int:
         'identifier',
         'accession_date',
         'extent_extent',
+        'user_defined_text_1',
         'collection_management_processing_priority',
         'collection_management_processing_status',
         'subject_term',

@@ -1,33 +1,31 @@
-**Known issues**
-- Cannot run by double-clicking python file, have to run from CLI
-  - FIXED. Run by double-clicking the .bat file.
-- Fixing output report default column width
-  - Fixed. Added function to manually select column widths.
+# **Known issues**
+- [x] Cannot run by double-clicking python file, have to run from CLI
+  - Run by double-clicking the .bat file.
+- [x] Fixing output report default column width
+  - Added function to manually select column widths.
 
 
-**Data we cannot get from report**
+## **Data we cannot get from report**
 - donor number
 - classification (UA, MHC, etc.)
     - we will get this eventually when we update ASpace
 - archival object ids
 
 
-**Comments**
-- visibility to subect fields
-  - DONE
+# **Comments**
+- [x] visibility to subect fields
   - Can be sorted using the Auto-filter dropdown and searching with text.
-- output to Excel spreadsheet
-  - DONE
+- [x] output to Excel spreadsheet
 - is the number of subjects the right way to go about prioritizing?
   - Assigning particular weights to specific subjects?
   - More flexibility, after all it's not supposed to be prescriptive
-- Location?
-- Base time in backlog on the earliest acquisition
-  - DONE, grouped accessions by donor, prioritized by highest ranked individual accession
-- Incorporate legacy data, but prefer new subjects if available
-  - DONE, counts legacy data as subject score. 1 point if data in identity score, UA collecting area, and MHC collecting area.
+- [x] Location
+- [x] Base time in backlog on the earliest acquisition
+  - grouped accessions by donor, prioritized by highest ranked individual accession
+- [x] Incorporate legacy data, but prefer new subjects if available
+  - Counts legacy data as subject score. 1 point if data in identity score, UA collecting area, and MHC collecting area.
 
-**Ideas for subjects**
+## **Ideas for subjects**
 - Take directly from BHL collecting priorities
   1. U-M History
   2. Politics and public policy
@@ -42,7 +40,7 @@
   - Could add a BHL classification to indicate, but can't access that in the data until we update.
   - What does Carolyn look at when evaluating IHP collections?
 
-**Re: implementation of legacy data**
+## **Re: implementation of legacy data**
 - currently, only adds 1 to subject score if ANY 'identity descriptors'
 - should add same number of points as # id descriptors?
 

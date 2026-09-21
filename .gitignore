@@ -1,5 +1,6 @@
 __pycache__/
 *.pyc
+.vscode/
 
 prioritized_accessions.xlsx
 prioritized_accessions.csv

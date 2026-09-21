@@ -2,6 +2,22 @@
 
 A single-script pipeline that turns raw ArchivesSpace custom report data into a ranked, donor-grouped Excel (or CSV) report for backlog processing prioritization.
 
+## What the pipeline does
+
+1. **Detects the real header row** in the raw ASpace export (the report has a few non-data lines above the header) and cleans uneven/embedded-newline rows.
+2. **Filters rows** to `linked_agent_role == 'Source'` (if that column is present).
+3. **Aggregates by `identifier`**, combining all rows for the same accession into one record (subjects, extents, processing hours, etc.).
+4. **Filters accession groups** to only those whose `collection_management_processing_status`
+   contains `new`, `backlog`, or `partial`.
+5. **Scores each accession** using three configurable, weighted factors (see
+   [Scoring configuration](#scoring-configuration)):
+   - time in backlog (based on `accession_date`)
+   - assigned processing priority (`collection_management_processing_priority`)
+   - number of subject categories
+   - falls back to Steven Gentry's data `--legacy-data` (a downloaded version of 'Accessions Data and Scores' Google sheet) for the subject score when an accession has no subject data of its own in the input CSV.
+6. **Groups accessions by donor** (via `--agents-data`) and ranks each donor group by its highest-scoring accession, so a donor's records sort and can be collapsed together.
+7. **Writes a ranked report**, sorted by donor group then by score, as `.xlsx` by default, or `.csv` if the output path ends in `.csv`.
+
 ## Requirements
 
 This script utilizes the following python libraries:
@@ -58,43 +74,23 @@ Expected under `data/` (or `input/`):
 ```bash
 python prioritize.py -i data/accessions.csv -o prioritized_accessions.xlsx
 ```
+OR
 
-On Windows you can also just double-click `run_prioritization.bat`, which `cd`s into the repo folder and runs `python prioritize.py` with no arguments — the script will auto-locate `accessions.csv`, `agents.csv`, and `legacy-data.xlsx` under `data/` (see below).
+On Windows you can also just **double-click `run_prioritization.bat`**, which `cd`s into the repo folder and runs `python prioritize.py` with no arguments — the script will auto-locate `accessions.csv`, `agents.csv`, and `legacy-data.xlsx` under `data/` (see below).
 
-## What the pipeline does
 
-1. **Detects the real header row** in the raw ASpace export (the report has a few non-data lines above the header) and cleans uneven/embedded-newline rows.
-2. **Filters rows** to `linked_agent_role == 'Source'` (if that column is present).
-3. **Aggregates by `identifier`**, combining all rows for the same accession into one record (subjects, extents, processing hours, etc.).
-4. **Filters accession groups** to only those whose `collection_management_processing_status`
-   contains `new`, `backlog`, or `partial`.
-5. **Scores each accession** using three configurable, weighted factors (see
-   [Scoring configuration](#scoring-configuration)):
-   - time in backlog (based on `accession_date`)
-   - assigned processing priority (`collection_management_processing_priority`)
-   - number of subject categories
-   - falls back to Steven Gentry's data `--legacy-data` (a downloaded version of 'Accessions Data and Scores' Google sheet) for the subject score when an accession has no subject data of its own in the input CSV.
-6. **Groups accessions by donor** (via `--agents-data`) and ranks each donor group by its highest-scoring accession, so a donor's records sort and can be collapsed together.
-7. **Writes a ranked report**, sorted by donor group then by score, as `.xlsx` by default, or `.csv` if the output path ends in `.csv`.
+## Config files
 
-## Command-line options
+### URL generation
+In order to generate clickable URLs in the output spreadsheet, users should supply a base URL. P4 will default to BHL's ArchivesSpace instance if none is provided.
 
-| Flag | Default | Description |
-| --- | --- | --- |
-| `--input`, `-i` | `accessions.csv` | Raw ASpace accessions export. If not found, the script tries `accessions.csv`, `data/accessions.csv`, `input/accessions.csv`, `data/input/accessions.csv`. |
-| `--output`, `-o` | `prioritized_accessions.xlsx` | Output path. `.xlsx` gets full formatting (see below); `.csv` writes plain rows. |
-| `--columns`, `-c` | see [Output columns](#output-columns) | Space-separated list of source fields to include, overriding the defaults. |
-| `--config-dir` | — | Directory containing `scoring_weights.csv`, `priority_mapping.csv`, `time_bands.csv`. Falls back to a sibling `config/` folder, then the script's own directory. |
-| `--legacy-data` | — | Legacy workbook (`.xlsx`) used as a subject-score fallback. Auto-detected at `legacy-data.xlsx`, `data/legacy-data.xlsx`, or `input/legacy-data.xlsx`. |
-| `--agents-data` | — | Agents export (`agents.csv`) used to look up each accession's donor (`Source` agent). Auto-detected at `agents.csv`, `data/agents.csv`, or `input/agents.csv`. |
+How to generate:
+- From the ArchivesSpace homepage, navigate to Browse>Accessions
+- Click the 'Filter by text' search box and press enter, executing a null search
+- Copy the resulting url from your browser into `config/url_base.txt`.
 
-Example with custom columns:
 
-```bash
-python prioritize.py -i data/accessions.csv -o prioritized.csv -c identifier accession_date subject_term subjects
-```
-
-## Scoring configuration
+### Scoring configuration
 
 The prioritization scoring model used for this script roughly mimics the prior model developed by Steven Gentry, which scores accessions based on weighted Quantitative and Strategic Alignment factors: time in backlog, an assigned priority ranking, and a number of "identity descriptors" associated with each accession.
 
@@ -113,15 +109,33 @@ The scoring model (factor weights, date ranges, priority score mapping) can be c
 
 If a config file is missing, the script falls back to built-in defaults (see `load_weights`, `load_priority_mapping`, and `load_time_bands` in `prioritize.py`).
 
+## Command-line options
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--input`, `-i` | `accessions.csv` | Raw ASpace accessions export. If not found, the script tries `accessions.csv`, `data/accessions.csv`, `input/accessions.csv`, `data/input/accessions.csv`. |
+| `--output`, `-o` | `prioritized_accessions.xlsx` | Output path. `.xlsx` gets full formatting (see below); `.csv` writes plain rows. |
+| `--columns`, `-c` | see [Output columns](#output-columns) | Space-separated list of source fields to include, overriding the defaults. |
+| `--config-dir` | — | Directory containing `scoring_weights.csv`, `priority_mapping.csv`, `time_bands.csv`. Falls back to a sibling `config/` folder, then the script's own directory. |
+| `--legacy-data` | — | Legacy workbook (`.xlsx`) used as a subject-score fallback. Auto-detected at `legacy-data.xlsx`, `data/legacy-data.xlsx`, or `input/legacy-data.xlsx`. |
+| `--agents-data` | — | Agents export (`agents.csv`) used to look up each accession's donor (`Source` agent). Auto-detected at `agents.csv`, `data/agents.csv`, or `input/agents.csv`. |
+
+Example with custom columns:
+
+```bash
+python prioritize.py -i data/accessions.csv -o prioritized.csv -c identifier accession_date subject_term subjects
+```
+
 ## Output columns
 
 Default output column order (Excel):
 
-`dnr_grp_rank`, `ind_rank`, `weighted_score`, `donor`, `identifier`, `proc_status`, `accession_url`, `accession_date`, `date_score`, `extent_1`, `extent_2`, …, `urgency_score`, `subjects`, `subject_score`
+`dnr_grp_rank`, `ind_rank`, `weighted_score`, `donor`, `identifier`, `proc_status`, `accession_url`, `accession_date`, `date_score`, `extent_1`, `extent_2`, …, `location`, `urgency_score`, `subjects`, `subject_score`
 
 - `dnr_grp_rank` / `ind_rank` — donor-group rank and individual (ungrouped) rank by score.
 - `weighted_score` — the combined, weighted priority score.
 - `extent_1`, `extent_2`, … — each accession's distinct extent measurements split into their own columns (there's no fixed vocabulary here, so this is a positional split rather than a one-hot column per value). Only as many columns are created as the widest group needs.
+- `location` — renamed from `user_defined_text_1`. This is BHL-specific custom field with free-text data about the location of each accession.
 - `proc_status`, `urgency_score`, `subject_score` — renamed from `collection_management_processing_status`, `collection_management_processing_priority`, and the subject count, respectively.
 - `subjects` — the accession's subject category terms, joined with `; `.
 
