@@ -24,21 +24,24 @@
   - grouped accessions by donor, prioritized by highest ranked individual accession
 - [x] Incorporate legacy data, but prefer new subjects if available
   - Counts legacy data as subject score. 1 point if data in identity score, UA collecting area, and MHC collecting area.
+  - Michelle wants to have data about USE, indicating collections that should be processed with anticipated high use bc of data about other
 
 ## **Ideas for subjects**
 - Take directly from BHL collecting priorities
   1. U-M History
   2. Politics and public policy
-  3. Underrepresented communities
+  3. Underdocumented communities
   4. Environment/climate history
   5. Arts, music, culture
 - Keeps it very simple with broad, non-overlapping scopes
 - Good practical application for the *new* collecting policy!!!
+- Thinking about weighting subjects so that certain ones (U-M history) impact scores less
 
 - Carolyn mentioned wanting a way to indicate IHP collections...
   - Could add that as an additional subject heading
   - Could add a BHL classification to indicate, but can't access that in the data until we update.
   - What does Carolyn look at when evaluating IHP collections?
+  - IHP subject might not be 
 
 ## **Re: implementation of legacy data**
 - currently, only adds 1 to subject score if ANY 'identity descriptors'
