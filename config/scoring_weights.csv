@@ -1,4 +1,4 @@
 factor,weight
-time_in_backlog,0.5
-assigned_priority,0.2
-subject_categories,0.3
+time_in_backlog,0.6
+assigned_priority,0.15
+subject_categories,0.25

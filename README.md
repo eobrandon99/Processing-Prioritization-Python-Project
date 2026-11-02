@@ -58,15 +58,9 @@ Expected under `data/` (or `input/`):
       - Resources
       - Subjects
       - User Defined
-- `agents.csv` — ASpace agents export, used to resolve each accession's donor/source agent and to provide accurate donor name (optional, but recommended; used via `--agents-data`). 
-  - Generated using an ArchivesSpace custom report (CSV output) with the following fields checked to display:
-    - Limit: 50000
-    - Record Type: Agents
-    - Agent Type
-    - Agent Name
-    - Linked Records
-      - Name Forms
-      - Accessions
+- `agents.csv` — Used to resolve each accession's donor/source agent and to provide accurate donor name (optional, but recommended; used via `--agents-data`). 
+  - Generated using the ArchivesSpace report, 'Accessions and Linked Subjects, Names and Classifications.'
+  - This is used because the names in the custom reports do not render correctly.
 - `legacy-data.xlsx` — an .xlsx version of Steven Gentry's 'Accessions Data and Scores' data, downloaded from Google Sheets, used only as a subject-score fallback for accessions with no subject data in the current export (optional; used via `--legacy-data`).
 
 ## Quick start

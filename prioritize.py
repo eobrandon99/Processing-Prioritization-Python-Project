@@ -7,7 +7,7 @@ Usage:
 This script:
 - detects the real header row in the ASpace accessions export
 - cleans uneven rows and embedded-newline fields
-- filters rows by `linked_agent_role == 'Source'` when that column is present
+- looks up donors from agents.csv by matching `names_name` to the accession identifier
 - aggregates by `identifier` and scores grouped records using the editable CSV configs in `config/`
 - falls back to a legacy workbook (`--legacy-data`, e.g. `data/legacy-data.xlsx`) for the subject
   score when an accession has no subject data of its own in the input CSV
@@ -171,7 +171,9 @@ def _subject_category_terms(series_term: Any, series_source: Any) -> List[str]:
 
 
 def subject_count_for_group(series_term: Any, series_source: Any) -> int:
-    return len(_subject_category_terms(series_term, series_source))
+    # Subjects sharing a top-level heading (text before " -- ") count once toward the score.
+    top_levels = {t.split("--", 1)[0].strip().casefold() for t in _subject_category_terms(series_term, series_source)}
+    return len(top_levels)
 
 
 def subjects_for_group(series_term: Any, series_source: Any) -> str:
@@ -294,13 +296,13 @@ def load_legacy_subject_scores(path: str) -> Dict[str, int]:
 def load_donor_map(path: str) -> Dict[str, str]:
     """Loads donor name(s) per accession identifier from the agents export.
 
-    Uses agent_name_sort_name (C), accession_identifier (T), and accession_role (V),
-    keeping only rows where accession_role == 'Source'. Multiple source agents for the
-    same accession are joined with '; '.
+    Matches names_name to the accession identifier via accession_number. If an accession has
+    any agents with names_function == 'Source', only those are used; otherwise all of its
+    linked agents are used. Multiple agents for the same accession are joined with '; '.
     """
     if not path or not os.path.exists(path):
         return {}
-    required = ['accession_identifier', 'agent_name_sort_name', 'accession_role']
+    required = ['accession_number', 'names_name', 'names_function']
     try:
         header_row = find_header_row(path, required)
         df = pd.read_csv(path, skiprows=header_row, dtype=str, keep_default_na=False, encoding='utf-8-sig')
@@ -309,15 +311,18 @@ def load_donor_map(path: str) -> Dict[str, str]:
             print(f"Warning: agents data '{path}' missing expected columns; skipping donor lookup", file=sys.stderr)
             return {}
 
-        mask = df['accession_role'].str.strip().str.lower() == 'source'
-        sub = df[mask]
+        is_source = df['names_function'].str.strip().str.lower() == 'source'
 
         donor_map: Dict[str, str] = {}
-        for ident, group in sub.groupby('accession_identifier'):
+        for ident, group in df.groupby('accession_number'):
             key = normalize_identifier(ident)
+            # prefer Source agents; fall back to every linked agent when none is a Source
+            src_mask = is_source.loc[group.index]
+            if src_mask.any():
+                group = group[src_mask]
             names: List[str] = []
             seen = set()
-            for name in group['agent_name_sort_name']:
+            for name in group['names_name']:
                 n = str(name).strip()
                 if n and n.casefold() not in seen:
                     seen.add(n.casefold())
@@ -370,17 +375,6 @@ def clean_and_load(input_path: str) -> pd.DataFrame:
         os.remove(tmp_path)
     except Exception:
         pass
-
-    # filter by linked_agent_role == 'Source' if present
-    if 'linked_agent_role' in df.columns:
-        df['linked_agent_role'] = df['linked_agent_role'].astype(str)
-        mask = df['linked_agent_role'].str.strip().str.lower() == 'source'
-        removed = len(df) - mask.sum()
-        if removed:
-            print(f"Filtered out {removed} rows where linked_agent_role != 'Source'", file=sys.stderr)
-        df = df[mask]
-    else:
-        print("Warning: 'linked_agent_role' column not found; skipping agent-role filter", file=sys.stderr)
 
     return df
 
