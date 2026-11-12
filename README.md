@@ -107,7 +107,7 @@ If a config file is missing, the script falls back to built-in defaults (see `lo
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--input`, `-i` | `accessions.csv` | Raw ASpace accessions export. If not found, the script tries `accessions.csv`, `data/accessions.csv`, `input/accessions.csv`, `data/input/accessions.csv`. |
+| `--input`, `-i` | `data/accessions.csv` | Raw ASpace accessions export. If not found, the script tries the script's own `data/accessions.csv`, `accessions.csv`, `input/accessions.csv`, `data/input/accessions.csv`. |
 | `--output`, `-o` | `prioritized_accessions.xlsx` | Output path. `.xlsx` gets full formatting (see below); `.csv` writes plain rows. |
 | `--columns`, `-c` | see [Output columns](#output-columns) | Space-separated list of source fields to include, overriding the defaults. |
 | `--config-dir` | — | Directory containing `scoring_weights.csv`, `priority_mapping.csv`, `time_bands.csv`. Falls back to a sibling `config/` folder, then the script's own directory. |

@@ -36,6 +36,7 @@ import pandas as pd
 from openpyxl.styles import Font
 
 DEFAULT_ACCESSION_SEARCH_URL_BASE = "https://bentley.archivesspace.lib.umich.edu/accessions?utf8=%E2%9C%93&sort=title_sort+asc&q="
+DEFAULT_SUBJECT_SOURCE = "ACCESSION SUBJECTS"
 
 
 def load_url_base(path: str) -> str:
@@ -154,12 +155,21 @@ def priority_score_from_text(text: str, mapping: Dict[str, int]) -> int:
     return mapping.get("", 1)
 
 
-def _subject_category_terms(series_term: Any, series_source: Any) -> List[str]:
+def load_subject_source(path: str) -> str:
+    """Loads the subject source string from a config text file"""
+    if not path or not os.path.exists(path):
+        return DEFAULT_SUBJECT_SOURCE
+    with open(path, encoding='utf-8-sig') as f:
+        source = f.read().strip()
+    return source or DEFAULT_SUBJECT_SOURCE
+
+
+def _subject_category_terms(series_term: Any, series_source: Any, subject_source: str = DEFAULT_SUBJECT_SOURCE) -> List[str]:
     term_series = series_term if isinstance(series_term, pd.Series) else pd.Series([series_term])
     source_series = series_source if isinstance(series_source, pd.Series) else pd.Series([series_source])
 
     src = source_series.fillna("").astype(str).str.lower()
-    mask = src.str.contains("subject category")
+    mask = src.str.contains(subject_source.lower(), regex=False)
     terms = term_series[mask].fillna("").astype(str).str.strip()
     unique_terms: List[str] = []
     seen = set()
@@ -170,14 +180,14 @@ def _subject_category_terms(series_term: Any, series_source: Any) -> List[str]:
     return unique_terms
 
 
-def subject_count_for_group(series_term: Any, series_source: Any) -> int:
+def subject_count_for_group(series_term: Any, series_source: Any, subject_source: str = DEFAULT_SUBJECT_SOURCE) -> int:
     # Subjects sharing a top-level heading (text before " -- ") count once toward the score.
-    top_levels = {t.split("--", 1)[0].strip().casefold() for t in _subject_category_terms(series_term, series_source)}
+    top_levels = {t.split("--", 1)[0].strip().casefold() for t in _subject_category_terms(series_term, series_source, subject_source)}
     return len(top_levels)
 
 
-def subjects_for_group(series_term: Any, series_source: Any) -> str:
-    return '; '.join(sorted(_subject_category_terms(series_term, series_source), key=str.casefold))
+def subjects_for_group(series_term: Any, series_source: Any, subject_source: str = DEFAULT_SUBJECT_SOURCE) -> str:
+    return '; '.join(sorted(_subject_category_terms(series_term, series_source, subject_source), key=str.casefold))
 
 
 def first_nonempty(series: pd.Series) -> str:
@@ -388,8 +398,9 @@ def resolve_output_path(output_path: str) -> str:
 
 
 def _apply_donor_group_outline(ws, donor_group_ranks: List[int]) -> None:
-    """Groups each donor block's rows so it can be collapsed in Excel, leaving the
-    top (highest-scoring) row of each group visible as the group's summary row."""
+    """Groups each donor block's rows so it can be collapsed in Excel, with the top
+    (highest-scoring) row as the group's summary row. Rows are left expanded because Excel's
+    filter dropdown omits values from hidden rows."""
     ws.sheet_properties.outlinePr.summaryBelow = False
     start = 0
     n = len(donor_group_ranks)
@@ -399,12 +410,48 @@ def _apply_donor_group_outline(ws, donor_group_ranks: List[int]) -> None:
             for offset in range(1, group_size):
                 excel_row = start + offset + 2  # +1 for header row, +1 for 1-based indexing
                 ws.row_dimensions[excel_row].outline_level = 1
-                ws.row_dimensions[excel_row].hidden = True
             start = i
 
 
 NARROW_COLUMN_WIDTHS = {'dnr_grp_rank': 11, 'donor': 30, 'ind_rank': 9, 'weighted_score': 10, 'subjects': 35, 
                         'urgency_score': 13, 'subject_score': 13}
+
+
+def _write_subject_sheet(writer, df: pd.DataFrame) -> None:
+    """Writes a 'By Subject' sheet with one row per (subject, accession) so Excel's filter
+    dropdown lists individual subjects instead of each accession's combined subject string."""
+    if 'subjects' not in df.columns or 'identifier' not in df.columns:
+        return
+    keep = [c for c in ('identifier', 'dnr_grp_rank', 'ind_rank', 'weighted_score', 'donor', 'accession_url') if c in df.columns]
+    rows = []
+    for _, r in df.iterrows():
+        for subject in str(r['subjects'] or '').split('; '):
+            if subject.strip():
+                rows.append({'subject': subject.strip(), **{c: r[c] for c in keep}})
+    if not rows:
+        return
+    sub_df = pd.DataFrame(rows)
+    sub_df = sub_df.sort_values(by=['subject'] + (['ind_rank'] if 'ind_rank' in keep else []),
+                                key=lambda s: s.str.casefold() if s.dtype == object else s)
+    sheet_name = 'By Subject'
+    sub_df.to_excel(writer, index=False, sheet_name=sheet_name)
+    ws = writer.sheets[sheet_name]
+    ws.freeze_panes = 'A2'
+    ws.auto_filter.ref = ws.dimensions
+    for col_idx, col_name in enumerate(sub_df.columns, start=1):
+        letter = openpyxl.utils.get_column_letter(col_idx)
+        ws.cell(row=1, column=col_idx).font = Font(bold=True)
+        if col_name == 'accession_url':
+            ws.column_dimensions[letter].width = 15
+            for row_idx, url in enumerate(sub_df['accession_url'], start=2):
+                if url:
+                    cell = ws.cell(row=row_idx, column=col_idx)
+                    cell.hyperlink = url
+                    cell.style = 'Hyperlink'
+        elif col_name == 'subject':
+            ws.column_dimensions[letter].width = 45
+        else:
+            ws.column_dimensions[letter].width = NARROW_COLUMN_WIDTHS.get(col_name, 20)
 
 
 def _save_df(df: pd.DataFrame, path: str, extent_cols: List[str] | None = None) -> None:
@@ -449,6 +496,7 @@ def _save_df(df: pd.DataFrame, path: str, extent_cols: List[str] | None = None) 
                 last_letter = openpyxl.utils.get_column_letter(last_loc + 1)
                 ws.sheet_properties.outlinePr.summaryRight = False
                 ws.column_dimensions.group(first_letter, last_letter, outline_level=1, hidden=True)
+            _write_subject_sheet(writer, df)
     else:
         df.to_csv(path, index=False, encoding='utf-8')
 
@@ -489,6 +537,7 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
     pri_map = load_priority_mapping(config_path('priority_mapping.csv'))
     time_bands = load_time_bands(config_path('time_bands.csv'))
     url_base = load_url_base(config_path('url_base.txt'))
+    subject_source = load_subject_source(config_path('subject_source.txt'))
 
     df = clean_and_load(input_path)
 
@@ -505,8 +554,8 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
     agg = grouped.agg(
         accession_date_min=('_accession_dt', lambda s: s.min()),
         priority_max=('_priority_num', lambda s: int(s.max()) if len(s) > 0 else 0),
-        subject_count=('subject_term', lambda s: subject_count_for_group(s, df.loc[s.index, 'subject_source'])),
-        subjects=('subject_term', lambda s: subjects_for_group(s, df.loc[s.index, 'subject_source'])),
+        subject_count=('subject_term', lambda s: subject_count_for_group(s, df.loc[s.index, 'subject_source'], subject_source)),
+        subjects=('subject_term', lambda s: subjects_for_group(s, df.loc[s.index, 'subject_source'], subject_source)),
         processing_hours_sum=('collection_management_processing_hours_total', lambda s: sum_numeric(s)),
         collection_management_processing_status=(
             'collection_management_processing_status',
@@ -651,7 +700,7 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
 
 def main() -> int:
     parser = argparse.ArgumentParser(description='Combined generate+rank prioritization')
-    parser.add_argument('--input', '-i', default='accessions.csv')
+    parser.add_argument('--input', '-i', default=os.path.join('data', 'accessions.csv'))
     parser.add_argument('--output', '-o', default='prioritized_accessions.xlsx')
     parser.add_argument('--columns', '-c', nargs='+')
     parser.add_argument('--config-dir', dest='config_dir', help='Optional directory containing config CSVs (scoring_weights.csv, priority_mapping.csv, time_bands.csv)')
@@ -674,9 +723,11 @@ def main() -> int:
     input_path = args.input
     if not os.path.exists(input_path):
         # Try the most common project layouts so the script can be run from the repo root or a subfolder.
+        script_data = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
         candidates = [
-            'accessions.csv',
+            os.path.join(script_data, 'accessions.csv'),
             os.path.join('data', 'accessions.csv'),
+            'accessions.csv',
             os.path.join('input', 'accessions.csv'),
             os.path.join('data', 'input', 'accessions.csv'),
         ]
