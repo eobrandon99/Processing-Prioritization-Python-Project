@@ -190,6 +190,25 @@ def subjects_for_group(series_term: Any, series_source: Any, subject_source: str
     return '; '.join(sorted(_subject_category_terms(series_term, series_source, subject_source), key=str.casefold))
 
 
+# B-#### (dash required) or B-####-[A-U] (dashes optional, e.g. B1234A, B-1234A, B1234-A)
+BEAL_LOCATION_RE = re.compile(
+    r'(?<![A-Za-z0-9])[YGB](?:-\d{1,4}(?!\d)|-?\d{1,4}-?[A-U](?![A-Za-z0-9]))',
+    re.IGNORECASE,
+)
+NCRC_LOCATION_RE = re.compile(r'(?<![\d-])[1-3]-\d{1,4}-[A-U](?![A-Za-z])', re.IGNORECASE)
+
+
+def site_from_location(location: Any) -> str:
+    """Returns 'Beal' and/or 'NCRC' (joined with ';') based on patterns found in the location text"""
+    text = '' if location is None else str(location)
+    sites: List[str] = []
+    if BEAL_LOCATION_RE.search(text):
+        sites.append('Beal')
+    if NCRC_LOCATION_RE.search(text):
+        sites.append('NCRC')
+    return '; '.join(sites)
+
+
 def first_nonempty(series: pd.Series) -> str:
     for v in series:
         if v is not None and str(v).strip() != "":
@@ -668,6 +687,7 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
             out_df[c] = agg['subject_count'].astype(str)
         elif c == 'user_defined_text_1':
             out_df['location'] = agg['location']
+            out_df['site'] = agg['location'].apply(site_from_location)
         elif c in agg.columns:
             out_df[c] = agg[c]
         else:
@@ -687,7 +707,7 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
         ['dnr_grp_rank', 'ind_rank', 'weighted_score', 'donor', 'identifier', 'proc_status',
          'accession_url', 'accession_date', 'date_score']
         + extent_cols
-        + ['location', 'urgency_score', 'subjects', 'subject_score']
+        + ['site', 'location', 'urgency_score', 'subjects', 'subject_score']
     )
     ordered = [c for c in desired_order if c in out_df.columns]
     remaining = [c for c in out_df.columns if c not in ordered]
