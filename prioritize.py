@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """
 Usage:
-  python prioritize.py -i data/accessions.csv -o prioritized_accessions.xlsx
-  python prioritize.py --config-dir config -i data/accessions.csv -o prioritized_accessions.xlsx
+  python prioritize.py -i data/accessions.json -o prioritized_accessions.xlsx
+  python prioritize.py --config-dir config -i data/accessions.json -o prioritized_accessions.xlsx
 
 This script:
-- detects the real header row in the ASpace accessions export
-- cleans uneven rows and embedded-newline fields
-- looks up donors from agents.csv by matching `names_name` to the accession identifier
+- reads the ASpace accessions JSON export (nested subject / extent / collection management lists)
+- looks up donors from agents.json by matching each accession's agent names to its identifier
 - aggregates by `identifier` and scores grouped records using the editable CSV configs in `config/`
 - falls back to a legacy workbook (`--legacy-data`, e.g. `data/legacy-data.xlsx`) for the subject
-  score when an accession has no subject data of its own in the input CSV
+  score when an accession has no subject data of its own in the input
 - writes a ranked report sorted by the computed priority score, as an Excel (.xlsx) file by
   default, or a .csv file if the output path ends in .csv
 
@@ -22,12 +21,11 @@ The config directory is resolved in this order:
 from __future__ import annotations
 
 import argparse
-import csv
 import itertools
+import json
 import os
 import re
 import sys
-import tempfile
 import urllib.parse
 from typing import Any, Dict, List, Tuple
 
@@ -52,19 +50,6 @@ def accession_search_url(identifier: str, url_base: str = DEFAULT_ACCESSION_SEAR
     """Builds an ArchivesSpace accession search URL for the given identifier"""
     return url_base + urllib.parse.quote(str(identifier), safe='')
 
-def find_header_row(path: str, look_for: List[str], max_rows: int = 200) -> int:
-    """Looks for a header row in the raw ASpace accessions report"""
-    with open(path, newline='', encoding='utf-8-sig') as f:
-        reader = csv.reader(f)
-        for i, row in enumerate(reader):
-            if i >= max_rows:
-                break
-            field_count = len(row)
-            lower = [c.strip().lower() for c in row if c is not None]
-            for key in look_for:
-                if key in lower and field_count > 5:
-                    return i
-    return 0
 
 def load_time_bands(path: str) -> List[Tuple[float, float, int]]:
     """Loads user-defined time bands from config csv"""
@@ -322,8 +307,35 @@ def load_legacy_subject_scores(path: str) -> Dict[str, int]:
         return {}
 
 
+def _read_json_records(path: str) -> List[Dict[str, Any]]:
+    """Reads the 'records' list from a JSON export ({"info": ..., "records": [...]})"""
+    with open(path, encoding='utf-8-sig') as f:
+        data = json.load(f)
+    if isinstance(data, dict):
+        data = data.get('records', [])
+    return [r for r in data if isinstance(r, dict)]
+
+
+def _text(value: Any) -> str:
+    return '' if value is None else str(value)
+
+
+def load_agents_frame(path: str) -> pd.DataFrame:
+    """Loads the agents JSON as a frame with accession_number, names_name, names_function (one row per name)"""
+    columns = ['accession_number', 'names_name', 'names_function']
+    rows = []
+    for rec in _read_json_records(path):
+        for n in rec.get('names') or []:
+            rows.append({
+                'accession_number': _text(rec.get('accession_number')),
+                'names_name': _text(n.get('name')),
+                'names_function': _text(n.get('function')),
+            })
+    return pd.DataFrame(rows, columns=columns, dtype=str)
+
+
 def load_donor_map(path: str) -> Dict[str, str]:
-    """Loads donor name(s) per accession identifier from the agents export.
+    """Loads donor name(s) per accession identifier from the agents JSON export.
 
     Matches names_name to the accession identifier via accession_number. If an accession has
     any agents with names_function == 'Source', only those are used; otherwise all of its
@@ -331,15 +343,8 @@ def load_donor_map(path: str) -> Dict[str, str]:
     """
     if not path or not os.path.exists(path):
         return {}
-    required = ['accession_number', 'names_name', 'names_function']
     try:
-        header_row = find_header_row(path, required)
-        df = pd.read_csv(path, skiprows=header_row, dtype=str, keep_default_na=False, encoding='utf-8-sig')
-        df.columns = df.columns.str.strip()
-        if not set(required).issubset(df.columns):
-            print(f"Warning: agents data '{path}' missing expected columns; skipping donor lookup", file=sys.stderr)
-            return {}
-
+        df = load_agents_frame(path)
         is_source = df['names_function'].str.strip().str.lower() == 'source'
 
         donor_map: Dict[str, str] = {}
@@ -363,49 +368,41 @@ def load_donor_map(path: str) -> Dict[str, str]:
         return {}
 
 
-def clean_and_load(input_path: str) -> pd.DataFrame:
-    look_for = ["accession_date", "identifier", "subject_term"]
-    header_row = find_header_row(input_path, look_for)
-    if header_row != 0:
-        print(f"Found header row at {header_row} (0-based)", file=sys.stderr)
-
-    with open(input_path, 'r', encoding='utf-8-sig', newline='') as inf:
-        header_line = None
-        for i, line in enumerate(inf):
-            if i < header_row:
-                continue
-            header_line = line
-            break
-
-        if header_line is None:
-            raise RuntimeError('could not locate header line')
-
-        remaining = itertools.chain([header_line], inf)
-        reader = csv.reader(remaining)
-        header = next(reader)
-        header = [h.strip() for h in header]
-
-        fd, tmp_path = tempfile.mkstemp(prefix='accessions_clean_', suffix='.csv')
-        os.close(fd)
-        with open(tmp_path, 'w', encoding='utf-8', newline='') as tmpf:
-            writer = csv.writer(tmpf)
-            writer.writerow(header)
-            for row in reader:
-                if len(row) > len(header):
-                    row = row[: len(header) - 1] + [','.join(row[len(header) - 1 :])]
-                elif len(row) < len(header):
-                    row = row + [''] * (len(header) - len(row))
-                writer.writerow(row)
-
-    df = pd.read_csv(tmp_path, header=0, dtype=str, encoding='utf-8', keep_default_na=False)
-    df.columns = df.columns.str.strip()
-
-    try:
-        os.remove(tmp_path)
-    except Exception:
-        pass
-
-    return df
+def load_accessions(path: str) -> pd.DataFrame:
+    """Flattens the nested accessions JSON into one row per position across each accession's
+    subject / extent / collection management lists (shorter lists are padded with blanks).
+    Downstream, rows are grouped back together by identifier."""
+    columns = ['identifier', 'accession_date', 'subject_term', 'subject_source', 'extent_extent',
+               'collection_management_processing_priority', 'collection_management_processing_status',
+               'collection_management_processing_hours_total', 'collection_management_extent',
+               'user_defined_text_1']
+    rows: List[Dict[str, str]] = []
+    for rec in _read_json_records(path):
+        subjects = rec.get('subject') or []
+        extents = rec.get('extent') or []
+        mgmts = rec.get('collection_management') or []
+        user_defs = rec.get('user_defined') or []
+        base = {
+            'identifier': _text(rec.get('identifier')),
+            'accession_date': _text(rec.get('accession_date')),
+            'user_defined_text_1': _text((user_defs[0] or {}).get('text_1')) if user_defs else '',
+        }
+        if not (subjects or extents or mgmts):
+            rows.append(dict(base))
+            continue
+        for sub, ext, cm in itertools.zip_longest(subjects, extents, mgmts, fillvalue={}):
+            sub, ext, cm = sub or {}, ext or {}, cm or {}
+            rows.append({
+                **base,
+                'subject_term': _text(sub.get('term')),
+                'subject_source': _text(sub.get('source')),
+                'extent_extent': _text(ext.get('extent')),
+                'collection_management_processing_priority': _text(cm.get('processing_priority')),
+                'collection_management_processing_status': _text(cm.get('processing_status')),
+                'collection_management_processing_hours_total': _text(cm.get('processing_hours_total')),
+                'collection_management_extent': _text(cm.get('extent')),
+            })
+    return pd.DataFrame(rows, columns=columns).fillna('').astype(str)
 
 
 def resolve_output_path(output_path: str) -> str:
@@ -558,7 +555,7 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
     url_base = load_url_base(config_path('url_base.txt'))
     subject_source = load_subject_source(config_path('subject_source.txt'))
 
-    df = clean_and_load(input_path)
+    df = load_accessions(input_path)
 
     id_col = 'identifier'
     if id_col not in df.columns:
@@ -720,12 +717,12 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
 
 def main() -> int:
     parser = argparse.ArgumentParser(description='Combined generate+rank prioritization')
-    parser.add_argument('--input', '-i', default=os.path.join('data', 'accessions.csv'))
+    parser.add_argument('--input', '-i', default=os.path.join('data', 'accessions.json'))
     parser.add_argument('--output', '-o', default='prioritized_accessions.xlsx')
     parser.add_argument('--columns', '-c', nargs='+')
     parser.add_argument('--config-dir', dest='config_dir', help='Optional directory containing config CSVs (scoring_weights.csv, priority_mapping.csv, time_bands.csv)')
-    parser.add_argument('--legacy-data', dest='legacy_data', help="Optional legacy workbook (.xlsx) used as a subject-score fallback for accessions with no subject data in the input CSV")
-    parser.add_argument('--agents-data', dest='agents_data', help="Optional agents export (agents.csv) used to look up the donor (Source agent) name for each accession")
+    parser.add_argument('--legacy-data', dest='legacy_data', help="Optional legacy workbook (.xlsx) used as a subject-score fallback for accessions with no subject data in the input")
+    parser.add_argument('--agents-data', dest='agents_data', help="Optional agents export (agents.json) used to look up the donor (Source agent) name for each accession")
     args = parser.parse_args()
     default_columns = [
         'identifier',
@@ -745,11 +742,8 @@ def main() -> int:
         # Try the most common project layouts so the script can be run from the repo root or a subfolder.
         script_data = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
         candidates = [
-            os.path.join(script_data, 'accessions.csv'),
-            os.path.join('data', 'accessions.csv'),
-            'accessions.csv',
-            os.path.join('input', 'accessions.csv'),
-            os.path.join('data', 'input', 'accessions.csv'),
+            os.path.join(base_dir, 'accessions.json')
+            for base_dir in (script_data, 'data', '.', 'input', os.path.join('data', 'input'))
         ]
         found = None
         for c in candidates:
@@ -781,11 +775,7 @@ def main() -> int:
 
     agents_data_path = args.agents_data
     if not agents_data_path:
-        candidates = [
-            'agents.csv',
-            os.path.join('data', 'agents.csv'),
-            os.path.join('input', 'agents.csv'),
-        ]
+        candidates = [os.path.join(d, 'agents.json') for d in ('.', 'data', 'input')]
         for c in candidates:
             if os.path.exists(c):
                 agents_data_path = c

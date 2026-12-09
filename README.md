@@ -4,19 +4,18 @@ A single-script pipeline that turns raw ArchivesSpace custom report data into a 
 
 ## What the pipeline does
 
-1. **Detects the real header row** in the raw ASpace export (the report has a few non-data lines above the header) and cleans uneven/embedded-newline rows.
-2. **Filters rows** to `linked_agent_role == 'Source'` (if that column is present).
-3. **Aggregates by `identifier`**, combining all rows for the same accession into one record (subjects, extents, processing hours, etc.).
-4. **Filters accession groups** to only those whose `collection_management_processing_status`
+1. **Reads the ASpace JSON export** and flattens each accession's nested subject, extent, and collection management lists.
+2. **Aggregates by `identifier`**, combining each accession's entries into one record (subjects, extents, processing hours, etc.).
+3. **Filters accession groups** to only those whose `collection_management_processing_status`
    contains `new`, `backlog`, or `partial`.
-5. **Scores each accession** using three configurable, weighted factors (see
+4. **Scores each accession** using three configurable, weighted factors (see
    [Scoring configuration](#scoring-configuration)):
    - time in backlog (based on `accession_date`)
    - assigned processing priority (`collection_management_processing_priority`)
    - number of subject categories
-   - falls back to Steven Gentry's data `--legacy-data` (a downloaded version of 'Accessions Data and Scores' Google sheet) for the subject score when an accession has no subject data of its own in the input CSV.
-6. **Groups accessions by donor** (via `--agents-data`) and ranks each donor group by its highest-scoring accession, so a donor's records sort and can be collapsed together.
-7. **Writes a ranked report**, sorted by donor group then by score, as `.xlsx` by default, or `.csv` if the output path ends in `.csv`.
+   - falls back to Steven Gentry's data `--legacy-data` (a downloaded version of 'Accessions Data and Scores' Google sheet) for the subject score when an accession has no subject data of its own in the input.
+5. **Groups accessions by donor** (via `--agents-data`) and ranks each donor group by its highest-scoring accession, so a donor's records sort and can be collapsed together.
+6. **Writes a ranked report**, sorted by donor group then by score, as `.xlsx` by default, or `.csv` if the output path ends in `.csv`.
 
 ## Requirements
 
@@ -33,8 +32,8 @@ pip install -r requirements.txt
 
 Expected under `data/` (or `input/`):
 
-- `accessions.csv` — the raw ASpace accessions data (required). 
-  - Generated using an ArchivesSpace custom report (CSV output) with the following fields checked to display:
+- `accessions.json` — the raw ASpace accessions data (required). 
+  - Generated using an ArchivesSpace custom report (JSON output) with the following fields checked to display:
     - Limit: 50000
     - Record Type: Accessions
     - Accession Date
@@ -58,7 +57,7 @@ Expected under `data/` (or `input/`):
       - Resources
       - Subjects
       - User Defined
-- `agents.csv` — Used to resolve each accession's donor/source agent and to provide accurate donor name (optional, but recommended; used via `--agents-data`). 
+- `agents.json` — Used to resolve each accession's donor/source agent and to provide accurate donor name (optional, but recommended; used via `--agents-data`). 
   - Generated using the ArchivesSpace report, 'Accessions and Linked Subjects, Names and Classifications.'
   - This is used because the names in the custom reports do not render correctly.
 - `legacy-data.xlsx` — an .xlsx version of Steven Gentry's 'Accessions Data and Scores' data, downloaded from Google Sheets, used only as a subject-score fallback for accessions with no subject data in the current export (optional; used via `--legacy-data`).
@@ -66,11 +65,11 @@ Expected under `data/` (or `input/`):
 ## Quick start
 
 ```bash
-python prioritize.py -i data/accessions.csv -o prioritized_accessions.xlsx
+python prioritize.py -i data/accessions.json -o prioritized_accessions.xlsx
 ```
 OR
 
-On Windows you can also just **double-click `run_prioritization.bat`**, which `cd`s into the repo folder and runs `python prioritize.py` with no arguments — the script will auto-locate `accessions.csv`, `agents.csv`, and `legacy-data.xlsx` under `data/` (see below).
+On Windows you can also just **double-click `run_prioritization.bat`**, which `cd`s into the repo folder and runs `python prioritize.py` with no arguments — the script will auto-locate `accessions.json`, `agents.json`, and `legacy-data.xlsx` under `data/` (see below).
 
 
 ## Config files
@@ -107,17 +106,17 @@ If a config file is missing, the script falls back to built-in defaults (see `lo
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--input`, `-i` | `data/accessions.csv` | Raw ASpace accessions export. If not found, the script tries the script's own `data/accessions.csv`, `accessions.csv`, `input/accessions.csv`, `data/input/accessions.csv`. |
+| `--input`, `-i` | `data/accessions.json` | Raw ASpace accessions JSON export. If not found, the script tries the script's own `data/accessions.json`, `accessions.json`, `input/accessions.json`, `data/input/accessions.json`. |
 | `--output`, `-o` | `prioritized_accessions.xlsx` | Output path. `.xlsx` gets full formatting (see below); `.csv` writes plain rows. |
 | `--columns`, `-c` | see [Output columns](#output-columns) | Space-separated list of source fields to include, overriding the defaults. |
 | `--config-dir` | — | Directory containing `scoring_weights.csv`, `priority_mapping.csv`, `time_bands.csv`. Falls back to a sibling `config/` folder, then the script's own directory. |
 | `--legacy-data` | — | Legacy workbook (`.xlsx`) used as a subject-score fallback. Auto-detected at `legacy-data.xlsx`, `data/legacy-data.xlsx`, or `input/legacy-data.xlsx`. |
-| `--agents-data` | — | Agents export (`agents.csv`) used to look up each accession's donor (`Source` agent). Auto-detected at `agents.csv`, `data/agents.csv`, or `input/agents.csv`. |
+| `--agents-data` | — | Agents JSON export (`agents.json`) used to look up each accession's donor (`Source` agent). Auto-detected at `agents.json`, `data/agents.json`, or `input/agents.json`. |
 
 Example with custom columns:
 
 ```bash
-python prioritize.py -i data/accessions.csv -o prioritized.csv -c identifier accession_date subject_term subjects
+python prioritize.py -i data/accessions.json -o prioritized.csv -c identifier accession_date subject_term subjects
 ```
 
 ## Output columns
