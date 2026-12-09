@@ -141,3 +141,8 @@ Default output column order (Excel):
 - The `subjects` column has an AutoFilter dropdown for text search.
 - `accession_url` cells are clickable hyperlinks to the accession's ArchivesSpace search page.
 
+## Implementation Workflow
+
+![Workflow diagram](./workflow_images/Workflow_dark_transp.png)
+
+
