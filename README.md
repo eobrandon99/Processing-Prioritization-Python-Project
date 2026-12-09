@@ -123,7 +123,7 @@ python prioritize.py -i data/accessions.json -o prioritized.csv -c identifier ac
 
 Default output column order (Excel):
 
-`dnr_grp_rank`, `ind_rank`, `weighted_score`, `donor`, `identifier`, `proc_status`, `accession_url`, `accession_date`, `date_score`, `extent_1`, `extent_2`, …, `location`, `urgency_score`, `subjects`, `subject_score`
+`dnr_grp_rank`, `ind_rank`, `weighted_score`, `donor`, `identifier`, `proc_status`, `accession_date`, `date_score`, `extent_1`, `extent_2`, …, `location`, `urgency_score`, `subjects`, `subject_score`
 
 - `dnr_grp_rank` / `ind_rank` — donor-group rank and individual (ungrouped) rank by score.
 - `weighted_score` — the combined, weighted priority score.
@@ -139,7 +139,7 @@ Default output column order (Excel):
 - `extent_1` is shown by default; `extent_2` onward are grouped into a single collapsible, hidden-by-default column group that expands rightward from `extent_1`.
 - Each donor group's rows are grouped so they can be collapsed, leaving only the top (highest-scoring) row of each group visible by default.
 - The `subjects` column has an AutoFilter dropdown for text search.
-- `accession_url` cells are clickable hyperlinks to the accession's ArchivesSpace search page.
+- `identifier` cells are clickable hyperlinks to the accession's ArchivesSpace search page.
 
 ## Implementation Workflow
 

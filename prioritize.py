@@ -433,12 +433,12 @@ NARROW_COLUMN_WIDTHS = {'dnr_grp_rank': 11, 'donor': 30, 'ind_rank': 9, 'weighte
                         'urgency_score': 13, 'subject_score': 13}
 
 
-def _write_subject_sheet(writer, df: pd.DataFrame) -> None:
+def _write_subject_sheet(writer, df: pd.DataFrame, url_map: dict | None = None) -> None:
     """Writes a 'By Subject' sheet with one row per (subject, accession) so Excel's filter
     dropdown lists individual subjects instead of each accession's combined subject string."""
     if 'subjects' not in df.columns or 'identifier' not in df.columns:
         return
-    keep = [c for c in ('identifier', 'dnr_grp_rank', 'ind_rank', 'weighted_score', 'donor', 'accession_url') if c in df.columns]
+    keep = [c for c in ('identifier', 'dnr_grp_rank', 'ind_rank', 'weighted_score', 'donor') if c in df.columns]
     rows = []
     for _, r in df.iterrows():
         for subject in str(r['subjects'] or '').split('; '):
@@ -457,9 +457,10 @@ def _write_subject_sheet(writer, df: pd.DataFrame) -> None:
     for col_idx, col_name in enumerate(sub_df.columns, start=1):
         letter = openpyxl.utils.get_column_letter(col_idx)
         ws.cell(row=1, column=col_idx).font = Font(bold=True)
-        if col_name == 'accession_url':
-            ws.column_dimensions[letter].width = 15
-            for row_idx, url in enumerate(sub_df['accession_url'], start=2):
+        if col_name == 'identifier':
+            ws.column_dimensions[letter].width = 20
+            for row_idx, ident in enumerate(sub_df['identifier'], start=2):
+                url = (url_map or {}).get(ident)
                 if url:
                     cell = ws.cell(row=row_idx, column=col_idx)
                     cell.hyperlink = url
@@ -471,6 +472,11 @@ def _write_subject_sheet(writer, df: pd.DataFrame) -> None:
 
 
 def _save_df(df: pd.DataFrame, path: str, extent_cols: List[str] | None = None) -> None:
+    url_map: dict = {}
+    if 'accession_url' in df.columns:
+        if 'identifier' in df.columns:
+            url_map = dict(zip(df['identifier'], df['accession_url']))
+        df = df.drop(columns='accession_url')
     if path.lower().endswith('.xlsx'):
         with pd.ExcelWriter(path, engine='openpyxl') as writer:
             df.to_excel(writer, index=False, sheet_name='Prioritized Accessions')
@@ -491,17 +497,17 @@ def _save_df(df: pd.DataFrame, path: str, extent_cols: List[str] | None = None) 
                     ws.column_dimensions[letter].width = min(max(longest + 2, 10), 20)
                 cell = ws.cell(row=1, column=col_idx)
                 cell.font = Font(bold=True)
-            if 'accession_url' in df.columns:
-                url_loc = df.columns.get_loc('accession_url')
-                assert isinstance(url_loc, int)
-                url_col = url_loc + 1
-                for row_idx, url in enumerate(df['accession_url'], start=2):
+            if 'identifier' in df.columns:
+                id_loc = df.columns.get_loc('identifier')
+                assert isinstance(id_loc, int)
+                id_col = id_loc + 1
+                for row_idx, ident in enumerate(df['identifier'], start=2):
+                    url = url_map.get(ident)
                     if not url:
                         continue
-                    cell = ws.cell(row=row_idx, column=url_col)
+                    cell = ws.cell(row=row_idx, column=id_col)
                     cell.hyperlink = url
                     cell.style = 'Hyperlink'
-                ws.column_dimensions[openpyxl.utils.get_column_letter(url_col)].width = 15
             if 'dnr_grp_rank' in df.columns:
                 _apply_donor_group_outline(ws, df['dnr_grp_rank'].tolist())
             if extent_cols and len(extent_cols) > 1:
@@ -512,7 +518,7 @@ def _save_df(df: pd.DataFrame, path: str, extent_cols: List[str] | None = None) 
                 last_letter = openpyxl.utils.get_column_letter(last_loc + 1)
                 ws.sheet_properties.outlinePr.summaryRight = False
                 ws.column_dimensions.group(first_letter, last_letter, outline_level=1, hidden=True)
-            _write_subject_sheet(writer, df)
+            _write_subject_sheet(writer, df, url_map)
     else:
         df.to_csv(path, index=False, encoding='utf-8')
 
@@ -702,7 +708,7 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
     extent_cols = [c for c in out_df.columns if re.fullmatch(r'extent_\d+', c)]
     desired_order = (
         ['dnr_grp_rank', 'ind_rank', 'weighted_score', 'donor', 'identifier', 'proc_status',
-         'accession_url', 'accession_date', 'date_score']
+         'accession_date', 'date_score']
         + extent_cols
         + ['site', 'location', 'urgency_score', 'subjects', 'subject_score']
     )
