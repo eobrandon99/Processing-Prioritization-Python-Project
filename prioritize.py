@@ -5,8 +5,8 @@ Usage:
   python prioritize.py --config-dir config -i data/accessions.json -o prioritized_accessions.xlsx
 
 This script:
-- reads the ASpace accessions JSON export (nested subject / extent / collection management lists)
-- looks up donors from agents.json by matching each accession's agent names to its identifier
+- reads the ASpace accessions JSON export (nested extent / collection management lists)
+- looks up donors and subjects from agents.json by matching its accession_number to each identifier
 - aggregates by `identifier` and scores grouped records using the editable CSV configs in `config/`
 - falls back to a legacy workbook (`--legacy-data`, e.g. `data/legacy-data.xlsx`) for the subject
   score when an accession has no subject data of its own in the input
@@ -368,17 +368,35 @@ def load_donor_map(path: str) -> Dict[str, str]:
         return {}
 
 
-def load_accessions(path: str) -> pd.DataFrame:
+def load_subject_map(path: str | None) -> Dict[str, List[Dict[str, Any]]]:
+    """Loads subjects per accession identifier from the agents JSON export (its 'subjects' list)."""
+    if not path or not os.path.exists(path):
+        return {}
+    try:
+        subject_map: Dict[str, List[Dict[str, Any]]] = {}
+        for rec in _read_json_records(path):
+            subs = [s for s in (rec.get('subjects') or []) if isinstance(s, dict)]
+            if subs:
+                subject_map.setdefault(normalize_identifier(rec.get('accession_number')), []).extend(subs)
+        return subject_map
+    except Exception as exc:
+        print(f"Warning: could not read subjects from '{path}': {exc}", file=sys.stderr)
+        return {}
+
+
+def load_accessions(path: str, subject_map: Dict[str, List[Dict[str, Any]]] | None = None) -> pd.DataFrame:
     """Flattens the nested accessions JSON into one row per position across each accession's
     subject / extent / collection management lists (shorter lists are padded with blanks).
+    Subjects come from `subject_map` (built from agents.json), not from the accessions file.
     Downstream, rows are grouped back together by identifier."""
+    subject_map = subject_map or {}
     columns = ['identifier', 'accession_date', 'subject_term', 'subject_source', 'extent_extent',
                'collection_management_processing_priority', 'collection_management_processing_status',
                'collection_management_processing_hours_total', 'collection_management_extent',
                'user_defined_text_1']
     rows: List[Dict[str, str]] = []
     for rec in _read_json_records(path):
-        subjects = rec.get('subject') or []
+        subjects = subject_map.get(normalize_identifier(rec.get('identifier')), [])
         extents = rec.get('extent') or []
         mgmts = rec.get('collection_management') or []
         user_defs = rec.get('user_defined') or []
@@ -561,7 +579,7 @@ def run_pipeline(input_path: str, output_path: str, columns: List[str], config_d
     url_base = load_url_base(config_path('url_base.txt'))
     subject_source = load_subject_source(config_path('subject_source.txt'))
 
-    df = load_accessions(input_path)
+    df = load_accessions(input_path, load_subject_map(agents_data_path))
 
     id_col = 'identifier'
     if id_col not in df.columns:
@@ -728,7 +746,7 @@ def main() -> int:
     parser.add_argument('--columns', '-c', nargs='+')
     parser.add_argument('--config-dir', dest='config_dir', help='Optional directory containing config CSVs (scoring_weights.csv, priority_mapping.csv, time_bands.csv)')
     parser.add_argument('--legacy-data', dest='legacy_data', help="Optional legacy workbook (.xlsx) used as a subject-score fallback for accessions with no subject data in the input")
-    parser.add_argument('--agents-data', dest='agents_data', help="Optional agents export (agents.json) used to look up the donor (Source agent) name for each accession")
+    parser.add_argument('--agents-data', dest='agents_data', help="Agents export (agents.json) used to look up the donor (Source agent) name and subjects for each accession")
     args = parser.parse_args()
     default_columns = [
         'identifier',
