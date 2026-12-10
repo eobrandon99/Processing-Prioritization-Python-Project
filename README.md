@@ -32,7 +32,7 @@ pip install -r requirements.txt
 
 Expected under `data/` (or `input/`):
 
-- `accessions.json` — the raw ASpace accessions data (required). 
+- `accessions.json` 
   - Generated using an ArchivesSpace custom report (JSON output) with the following fields checked to display:
     - Limit: 50000
     - Record Type: Accessions
@@ -49,9 +49,10 @@ Expected under `data/` (or `input/`):
       - Collection Management
       - Extents
       - User Defined
-- `agents.json` — Used to resolve each accession's donor/source agent and to provide accurate donor name (optional, but recommended; used via `--agents-data`). 
-  - Generated using the ArchivesSpace report, 'Accessions and Linked Subjects, Names and Classifications.'
-  - This is used because the names in the custom reports do not render correctly.
+- `agents.json`
+  - Generated from report ‘Accessions and Linked Subjects, Names, and Classifications’ (JSON output)
+  - Used to resolve each accession's donor/source agent and to provide accurate donor name (used via `--agents-data`). 
+    - This file is necessary to properly generate donor names because they are not rendered fully in the custom accessions report. 
 - `legacy-data.xlsx` — an .xlsx version of Steven Gentry's 'Accessions Data and Scores' data, downloaded from Google Sheets, used only as a subject-score fallback for accessions with no subject data in the current export (optional; used via `--legacy-data`).
 
 ## Quick start
